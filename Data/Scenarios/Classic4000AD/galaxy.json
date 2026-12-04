@@ -19,14 +19,16 @@
       "name": "Yellow",
       "displayColor": "#FFFF00",
       "productionValue": 0,
-      "size": "medium"
+      "size": "medium",
+      "zCoordinate": 0
     },
     {
       "id": "star-type-2",
       "name": "Orange",
       "displayColor": "#FF8C00",
       "productionValue": 0,
-      "size": "medium"
+      "size": "medium",
+      "zCoordinate": 0
     }
   ],
   "stars": [],

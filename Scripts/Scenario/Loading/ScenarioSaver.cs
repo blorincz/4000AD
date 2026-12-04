@@ -47,7 +47,8 @@ public sealed class ScenarioSaver
             GalaxyFile = $"{fileStem}.galaxy.json",
             PlayersFile = $"{fileStem}.players.json",
             RulesFile = $"{fileStem}.rules.json",
-            ThemeFile = $"{fileStem}.theme.json"
+            ThemeFile = $"{fileStem}.theme.json",
+            VariantsFile = $"{fileStem}.variants.json"
         };
 
         var galaxyToSave = data.Galaxy;
@@ -84,11 +85,47 @@ public sealed class ScenarioSaver
         WriteJson(Path.Combine(directory, definition.PlayersFile), data.Players);
         WriteJson(Path.Combine(directory, definition.RulesFile), data.Rules);
         WriteJson(Path.Combine(directory, definition.ThemeFile), data.Theme);
+        WriteJson(Path.Combine(directory, definition.VariantsFile), data.Variants);
         WriteJson(absoluteScenarioPath, definition);
         if (backgroundImageSourcePath != null)
         {
             data.Galaxy.BackgroundImageFile = backgroundImageFile;
         }
+    }
+
+    public ScenarioDefinition SaveVariants(string scenarioFilePath, ScenarioData data)
+    {
+        var errors = ScenarioValidator.Validate(data);
+        if (errors.Count > 0)
+        {
+            throw new InvalidDataException(
+                $"Scenario '{data.Scenario.Id}' is invalid:{System.Environment.NewLine}- {string.Join($"{System.Environment.NewLine}- ", errors)}");
+        }
+
+        var absoluteScenarioPath = ToAbsolutePath(scenarioFilePath);
+        var directory = Path.GetDirectoryName(absoluteScenarioPath);
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            throw new ArgumentException("The scenario file path must include a directory.", nameof(scenarioFilePath));
+        }
+
+        Directory.CreateDirectory(directory);
+        var variantsFile = $"{Path.GetFileNameWithoutExtension(absoluteScenarioPath)}.variants.json";
+        var scenario = new ScenarioDefinition
+        {
+            SchemaVersion = data.Scenario.SchemaVersion,
+            Id = data.Scenario.Id,
+            Name = data.Scenario.Name,
+            GalaxyFile = data.Scenario.GalaxyFile,
+            PlayersFile = data.Scenario.PlayersFile,
+            RulesFile = data.Scenario.RulesFile,
+            ThemeFile = data.Scenario.ThemeFile,
+            VariantsFile = variantsFile
+        };
+
+        WriteJson(Path.Combine(directory, variantsFile), data.Variants);
+        WriteJson(absoluteScenarioPath, scenario);
+        return scenario;
     }
 
     private static string ToAbsolutePath(string path)

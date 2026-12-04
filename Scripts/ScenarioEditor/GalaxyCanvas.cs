@@ -16,9 +16,12 @@ public partial class GalaxyCanvas : Control
     public Texture2D BackgroundTexture { get; set; }
     public int SelectedRow { get; set; } = -1;
     public int SelectedColumn { get; set; } = -1;
+    public bool TravelDistanceTestMode { get; set; }
+    public string TravelDistanceOriginStarId { get; set; } = string.Empty;
 
     public event Action<int, int> SectorSelected;
     public event Action<string> StarSelected;
+    public event Action<string> TravelDistanceOriginSelected;
 
     public override void _Ready()
     {
@@ -67,6 +70,7 @@ public partial class GalaxyCanvas : Control
 
         DrawStars(gridRect.Position, cellSize);
         DrawSectorNames(gridRect.Position, cellSize);
+        DrawTravelDistanceOverlays(gridRect.Position, cellSize);
     }
 
     public override void _GuiInput(InputEvent @event)
@@ -89,6 +93,18 @@ public partial class GalaxyCanvas : Control
         }
 
         var cellSize = gridRect.Size.X / Galaxy.Columns;
+        if (TravelDistanceTestMode)
+        {
+            var selectedStar = FindStarAt(mouseEvent.Position, gridRect.Position, cellSize);
+            if (selectedStar != null)
+            {
+                TravelDistanceOriginSelected?.Invoke(selectedStar.Id);
+            }
+
+            AcceptEvent();
+            return;
+        }
+
         var column = Math.Clamp((int)((mouseEvent.Position.X - gridRect.Position.X) / cellSize), 0, Galaxy.Columns - 1);
         var row = Math.Clamp((int)((mouseEvent.Position.Y - gridRect.Position.Y) / cellSize), 0, Galaxy.Rows - 1);
         SectorSelected?.Invoke(row, column);
@@ -129,7 +145,13 @@ public partial class GalaxyCanvas : Control
             {
                 var haloOffset = Math.Max(2, cellSize * 0.012f);
                 var haloWidth = Math.Max(1, cellSize * 0.008f);
-                DrawCircle(position, radius + haloOffset, Colors.Gold, false, haloWidth, true);
+                DrawCircle(
+                    position,
+                    radius + haloOffset,
+                    new Color(0.5f, 0.5f, 0.5f, 0.5f),
+                    false,
+                    haloWidth,
+                    true);
             }
 
             DrawCircle(position, radius, ParseColor(starType.DisplayColor, Colors.White), true, -1, true);
@@ -166,6 +188,55 @@ public partial class GalaxyCanvas : Control
                 + font.GetAscent(SectorNameFontSize);
             var position = new Vector2(centerX - textWidth / 2, baselineY);
             DrawString(font, position, name, HorizontalAlignment.Left, -1, SectorNameFontSize, lineColor);
+        }
+    }
+
+    private void DrawTravelDistanceOverlays(Vector2 gridOrigin, float cellSize)
+    {
+        if (!TravelDistanceTestMode || string.IsNullOrEmpty(TravelDistanceOriginStarId))
+        {
+            return;
+        }
+
+        var origin = Galaxy.Stars.Find(star => star.Id == TravelDistanceOriginStarId);
+        if (origin == null)
+        {
+            return;
+        }
+
+        var font = ThemeDB.FallbackFont;
+        var fontSize = Math.Clamp(Mathf.RoundToInt(cellSize * 0.08f), 10, 18);
+        foreach (var destination in Galaxy.Stars)
+        {
+            if (destination.Id == origin.Id)
+            {
+                continue;
+            }
+
+            var sector = Galaxy.Sectors.Find(candidate => candidate.Id == destination.SectorId);
+            var starType = Galaxy.StarTypes.Find(candidate => candidate.Id == destination.StarTypeId);
+            if (sector == null || starType == null)
+            {
+                continue;
+            }
+
+            var distance = TravelDistanceCalculator.Calculate(Galaxy, origin, destination).ToString();
+            var textWidth = font.GetStringSize(distance, HorizontalAlignment.Left, -1, fontSize).X;
+            var textHeight = font.GetAscent(fontSize) + font.GetDescent(fontSize);
+            var center = GetStarPosition(destination, sector, starType, gridOrigin, cellSize);
+            var labelSize = new Vector2(textWidth + 8, textHeight + 4);
+            var labelRect = new Rect2(center - labelSize / 2, labelSize);
+            DrawRect(labelRect, new Color(0, 0, 0, 0.78f));
+
+            var baseline = center.Y + (font.GetAscent(fontSize) - font.GetDescent(fontSize)) / 2;
+            DrawString(
+                font,
+                new Vector2(center.X - textWidth / 2, baseline),
+                distance,
+                HorizontalAlignment.Left,
+                -1,
+                fontSize,
+                Colors.White);
         }
     }
 

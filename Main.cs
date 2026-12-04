@@ -13,12 +13,16 @@ public partial class Main : Control
     private ScenarioDefinition _scenarioDefinition;
     private RulesDefinition _rules;
     private ThemeDefinition _theme;
+    private VariantCatalogDefinition _variants;
     private string _scenarioFilePath = string.Empty;
+    private string _variantScenarioFilePath = string.Empty;
     private string _backgroundImageSourcePath = string.Empty;
     private bool _isDirty;
     private bool _syncingControls;
     private bool _loadingStarForm;
     private bool _loadingSectorForm;
+    private bool _variantDirty;
+    private bool _syncingVariantControls;
 
     private SpinBox _rowsInput;
     private SpinBox _columnsInput;
@@ -28,7 +32,18 @@ public partial class Main : Control
     private SpinBox _largeStarFontSizeInput;
     private ColorPickerButton _backgroundColorPicker;
     private ColorPickerButton _sectorLineColorPicker;
+    private Button _travelDistanceModeButton;
+    private Button _editorModeButton;
     private GalaxyCanvas _galaxyCanvas;
+    private VBoxContainer _scenarioEditorControls;
+    private VBoxContainer _variantEditorControls;
+    private OptionButton _variantSelector;
+    private LineEdit _variantNameInput;
+    private HBoxContainer _variantPlayerCountChecks;
+    private VBoxContainer _variantForceSetups;
+    private VBoxContainer _variantSeatAssignments;
+    private Button _saveVariantButton;
+    private VBoxContainer _forcesList;
     private VBoxContainer _starTypesList;
     private Button _addStarButton;
     private Button _placeStarButton;
@@ -63,6 +78,8 @@ public partial class Main : Control
         _players = scenario.Players;
         _rules = scenario.Rules;
         _theme = scenario.Theme;
+        _variants = scenario.Variants;
+        _variantDirty = false;
     }
 
     private void BuildInterface()
@@ -88,6 +105,10 @@ public partial class Main : Control
         _scenarioTitleLabel.AddThemeFontSizeOverride("font_size", 24);
         header.AddChild(_scenarioTitleLabel);
 
+        _editorModeButton = new Button { Text = "Variant Editor" };
+        _editorModeButton.Pressed += ToggleEditorMode;
+        header.AddChild(_editorModeButton);
+
         var saveButton = new Button { Text = "Save" };
         saveButton.Pressed += SaveScenario;
         header.AddChild(saveButton);
@@ -105,18 +126,25 @@ public partial class Main : Control
 
         var sidebarScroll = new ScrollContainer
         {
-            CustomMinimumSize = new Vector2(340, 0),
+            CustomMinimumSize = new Vector2(440, 0),
             SizeFlagsVertical = SizeFlags.ExpandFill
         };
         content.AddChild(sidebarScroll);
 
         var sidebar = new VBoxContainer();
         sidebarScroll.AddChild(sidebar);
-        BuildGalaxyControls(sidebar);
-        sidebar.AddChild(new HSeparator());
-        BuildPlayerControls(sidebar);
-        sidebar.AddChild(new HSeparator());
-        BuildStarControls(sidebar);
+
+        _scenarioEditorControls = new VBoxContainer();
+        sidebar.AddChild(_scenarioEditorControls);
+        BuildGalaxyControls(_scenarioEditorControls);
+        _scenarioEditorControls.AddChild(new HSeparator());
+        BuildPlayerControls(_scenarioEditorControls);
+        _scenarioEditorControls.AddChild(new HSeparator());
+        BuildStarControls(_scenarioEditorControls);
+
+        _variantEditorControls = new VBoxContainer { Visible = false };
+        sidebar.AddChild(_variantEditorControls);
+        BuildVariantControls(_variantEditorControls);
 
         _galaxyCanvas = new GalaxyCanvas
         {
@@ -127,6 +155,7 @@ public partial class Main : Control
         };
         _galaxyCanvas.SectorSelected += OnSectorSelected;
         _galaxyCanvas.StarSelected += OnStarSelected;
+        _galaxyCanvas.TravelDistanceOriginSelected += OnTravelDistanceOriginSelected;
         content.AddChild(_galaxyCanvas);
         LoadBackgroundImageForScenario("res://Data/Scenarios/Classic4000AD/scenario.json");
     }
@@ -190,6 +219,10 @@ public partial class Main : Control
             }
         };
         AddLabeledControl(sidebar, "Columns", _columnsInput);
+
+        _travelDistanceModeButton = new Button { Text = "Travel Distance Test: Off" };
+        _travelDistanceModeButton.Pressed += ToggleTravelDistanceTestMode;
+        sidebar.AddChild(_travelDistanceModeButton);
 
         sidebar.AddChild(new Label { Text = "Star name font size (% of star diameter)" });
         _smallStarFontSizeInput = CreateStarFontSizeInput(
@@ -354,6 +387,15 @@ public partial class Main : Control
         };
         AddLabeledControl(sidebar, "Number of players", _playerCountInput);
 
+        sidebar.AddChild(new Label { Text = "Forces" });
+        _forcesList = new VBoxContainer();
+        sidebar.AddChild(_forcesList);
+        RebuildForceEditors();
+
+        var addForceButton = new Button { Text = "Add Force" };
+        addForceButton.Pressed += AddForce;
+        sidebar.AddChild(addForceButton);
+
         sidebar.AddChild(new Label { Text = "Star types" });
         _starTypesList = new VBoxContainer();
         sidebar.AddChild(_starTypesList);
@@ -362,6 +404,668 @@ public partial class Main : Control
         var addStarTypeButton = new Button { Text = "Add Star Type" };
         addStarTypeButton.Pressed += AddStarType;
         sidebar.AddChild(addStarTypeButton);
+    }
+
+    private void BuildVariantControls(VBoxContainer sidebar)
+    {
+        sidebar.AddChild(new Label { Text = "Scenario Variant" });
+
+        var selectRow = new HBoxContainer();
+        _variantSelector = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _variantSelector.ItemSelected += index =>
+        {
+            var variantId = _variantSelector.GetItemMetadata((int)index).AsString();
+            SelectVariant(variantId);
+        };
+        selectRow.AddChild(_variantSelector);
+
+        var newVariantButton = new Button { Text = "New" };
+        newVariantButton.Pressed += CreateVariant;
+        selectRow.AddChild(newVariantButton);
+        sidebar.AddChild(selectRow);
+
+        _variantNameInput = new LineEdit { PlaceholderText = "Variant name" };
+        _variantNameInput.TextChanged += name =>
+        {
+            if (_syncingVariantControls || _selectedVariant == null)
+            {
+                return;
+            }
+
+            _selectedVariant.Name = name;
+            var selectedIndex = _variantSelector.Selected;
+            _syncingVariantControls = true;
+            _variantSelector.SetItemText(selectedIndex, string.IsNullOrWhiteSpace(name) ? "(unnamed variant)" : name);
+            _syncingVariantControls = false;
+            MarkVariantDirty();
+        };
+        AddLabeledControl(sidebar, "Name", _variantNameInput);
+
+        sidebar.AddChild(new Label { Text = "Allowed player counts" });
+        _variantPlayerCountChecks = new HBoxContainer();
+        foreach (var playerCount in new[] { 2, 3, 4 })
+        {
+            var count = playerCount;
+            var checkBox = new CheckBox { Text = count.ToString() };
+            checkBox.Toggled += enabled => SetVariantPlayerCount(count, enabled);
+            _variantPlayerCountChecks.AddChild(checkBox);
+        }
+        sidebar.AddChild(_variantPlayerCountChecks);
+
+        sidebar.AddChild(new Label { Text = "Force setup" });
+        var forceSetupHeader = new HBoxContainer();
+        forceSetupHeader.AddChild(new Label
+        {
+            Text = "Active force",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        });
+        forceSetupHeader.AddChild(new Label
+        {
+            Text = "Ships",
+            CustomMinimumSize = new Vector2(80, 0)
+        });
+        sidebar.AddChild(forceSetupHeader);
+        _variantForceSetups = new VBoxContainer();
+        sidebar.AddChild(_variantForceSetups);
+
+        sidebar.AddChild(new Label { Text = "Seat-to-force / team assignments" });
+        var assignmentHeader = new HBoxContainer();
+        assignmentHeader.AddChild(new Label { Text = "Players", CustomMinimumSize = new Vector2(56, 0) });
+        assignmentHeader.AddChild(new Label { Text = "Seat", CustomMinimumSize = new Vector2(58, 0) });
+        assignmentHeader.AddChild(new Label { Text = "Force", SizeFlagsHorizontal = SizeFlags.ExpandFill });
+        assignmentHeader.AddChild(new Label { Text = "Team", CustomMinimumSize = new Vector2(70, 0) });
+        assignmentHeader.AddChild(new Label { Text = string.Empty, CustomMinimumSize = new Vector2(32, 0) });
+        sidebar.AddChild(assignmentHeader);
+        _variantSeatAssignments = new VBoxContainer();
+        sidebar.AddChild(_variantSeatAssignments);
+
+        var addAssignmentButton = new Button { Text = "Add Seat Assignment" };
+        addAssignmentButton.Pressed += AddSeatForceAssignment;
+        sidebar.AddChild(addAssignmentButton);
+
+        _saveVariantButton = new Button { Text = "Save Variant" };
+        _saveVariantButton.Pressed += SaveVariantCatalog;
+        sidebar.AddChild(_saveVariantButton);
+
+        RebuildVariantSelector();
+        SelectVariant(_variants.Variants.FirstOrDefault()?.Id ?? string.Empty);
+    }
+
+    private GameVariantDefinition _selectedVariant;
+
+    private void ToggleEditorMode()
+    {
+        var showVariantEditor = !_variantEditorControls.Visible;
+        _scenarioEditorControls.Visible = !showVariantEditor;
+        _variantEditorControls.Visible = showVariantEditor;
+        _editorModeButton.Text = showVariantEditor ? "Scenario Editor" : "Variant Editor";
+        if (showVariantEditor)
+        {
+            _galaxyCanvas.TravelDistanceTestMode = false;
+            _galaxyCanvas.TravelDistanceOriginStarId = string.Empty;
+            _travelDistanceModeButton.Text = "Travel Distance Test: Off";
+            _galaxyCanvas.QueueRedraw();
+        }
+    }
+
+    private void RebuildVariantSelector()
+    {
+        if (_variantSelector == null)
+        {
+            return;
+        }
+
+        var selectedId = _selectedVariant?.Id;
+        _syncingVariantControls = true;
+        _variantSelector.Clear();
+        for (var index = 0; index < _variants.Variants.Count; index++)
+        {
+            var variant = _variants.Variants[index];
+            _variantSelector.AddItem(string.IsNullOrWhiteSpace(variant.Name) ? "(unnamed variant)" : variant.Name);
+            _variantSelector.SetItemMetadata(index, variant.Id);
+            if (variant.Id == selectedId)
+            {
+                _variantSelector.Select(index);
+            }
+        }
+
+        _variantSelector.Disabled = _variants.Variants.Count == 0;
+        _syncingVariantControls = false;
+    }
+
+    private void SelectVariant(string variantId)
+    {
+        _selectedVariant = _variants.Variants.Find(variant => variant.Id == variantId);
+        _syncingVariantControls = true;
+        _variantNameInput.Text = _selectedVariant?.Name ?? string.Empty;
+        _variantNameInput.Editable = _selectedVariant != null;
+        _saveVariantButton.Disabled = _selectedVariant == null;
+
+        foreach (var child in _variantPlayerCountChecks.GetChildren())
+        {
+            if (child is CheckBox checkBox && int.TryParse(checkBox.Text, out var playerCount))
+            {
+                checkBox.ButtonPressed = _selectedVariant?.AllowedPlayerCounts.Contains(playerCount) ?? false;
+                checkBox.Disabled = _selectedVariant == null;
+            }
+        }
+
+        EnsureVariantForceSetups(_selectedVariant);
+        RebuildVariantForceSetups();
+        RebuildVariantSeatAssignments();
+        _syncingVariantControls = false;
+    }
+
+    private void CreateVariant()
+    {
+        var index = 1;
+        while (_variants.Variants.Any(variant => variant.Id == $"variant-{index}"))
+        {
+            index++;
+        }
+
+        var variant = new GameVariantDefinition
+        {
+            Id = $"variant-{index}",
+            Name = $"Variant {index}",
+            AllowedPlayerCounts = [2, 3, 4]
+        };
+        foreach (var force in _players.Forces)
+        {
+            variant.ForceSetups.Add(new VariantForceSetupDefinition { ForceId = force.Id });
+        }
+
+        _variants.Variants.Add(variant);
+        _selectedVariant = variant;
+        RebuildVariantSelector();
+        SelectVariant(variant.Id);
+        MarkVariantDirty();
+    }
+
+    private static void EnsureVariantForceSetups(GameVariantDefinition variant)
+    {
+        if (variant == null)
+        {
+            return;
+        }
+
+        foreach (var force in variant.ForceSetups)
+        {
+            if (force.StartingShips < 0)
+            {
+                force.StartingShips = 0;
+            }
+        }
+    }
+
+    private void SetVariantPlayerCount(int playerCount, bool isAllowed)
+    {
+        if (_syncingVariantControls || _selectedVariant == null)
+        {
+            return;
+        }
+
+        if (isAllowed)
+        {
+            if (!_selectedVariant.AllowedPlayerCounts.Contains(playerCount))
+            {
+                _selectedVariant.AllowedPlayerCounts.Add(playerCount);
+                _selectedVariant.AllowedPlayerCounts.Sort();
+            }
+        }
+        else
+        {
+            _selectedVariant.AllowedPlayerCounts.Remove(playerCount);
+            _selectedVariant.SeatForceAssignments.RemoveAll(assignment => assignment.PlayerCount == playerCount);
+        }
+
+        RebuildVariantSeatAssignments();
+        MarkVariantDirty();
+    }
+
+    private void RebuildVariantForceSetups()
+    {
+        foreach (var child in _variantForceSetups.GetChildren())
+        {
+            child.QueueFree();
+        }
+
+        if (_selectedVariant == null)
+        {
+            return;
+        }
+
+        for (var index = 0; index < _players.Forces.Count; index++)
+        {
+            var forceIndex = index;
+            var force = _players.Forces[index];
+            var setup = _selectedVariant.ForceSetups.Find(candidate => candidate.ForceId == force.Id);
+            if (setup == null)
+            {
+                setup = new VariantForceSetupDefinition { ForceId = force.Id };
+                _selectedVariant.ForceSetups.Add(setup);
+            }
+
+            var row = new VBoxContainer();
+            var forceHeader = new HBoxContainer();
+            var activeCheck = new CheckBox
+            {
+                Text = force.Name,
+                ButtonPressed = setup.IsActive,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill
+            };
+            activeCheck.Toggled += active => SetForceActive(force.Id, active);
+            forceHeader.AddChild(activeCheck);
+
+            var shipsInput = CreateIntegerInput(0, 100000, setup.StartingShips);
+            shipsInput.CustomMinimumSize = new Vector2(80, 0);
+            shipsInput.TooltipText = "Starting ship count for this force.";
+            shipsInput.ValueChanged += ships => UpdateForceStartingShips(force.Id, (int)ships);
+            forceHeader.AddChild(shipsInput);
+            row.AddChild(forceHeader);
+
+            var homeStarSelector = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            homeStarSelector.AddItem("(no Home Star)");
+            homeStarSelector.SetItemMetadata(0, string.Empty);
+            var candidateStars = _galaxy.Stars.Where(star => star.IsHomeStar).ToList();
+            foreach (var star in candidateStars)
+            {
+                homeStarSelector.AddItem(star.Name);
+                homeStarSelector.SetItemMetadata(homeStarSelector.ItemCount - 1, star.Id);
+            }
+
+            var homeIndex = 0;
+            for (var optionIndex = 1; optionIndex < homeStarSelector.ItemCount; optionIndex++)
+            {
+                if (homeStarSelector.GetItemMetadata(optionIndex).AsString() == setup.HomeStarId)
+                {
+                    homeIndex = optionIndex;
+                    break;
+                }
+            }
+            homeStarSelector.Select(homeIndex);
+            homeStarSelector.Disabled = !setup.IsActive;
+            homeStarSelector.ItemSelected += selected =>
+                UpdateForceHomeStar(force.Id, homeStarSelector.GetItemMetadata((int)selected).AsString());
+            row.AddChild(new Label { Text = "Home Star" });
+            row.AddChild(homeStarSelector);
+            _variantForceSetups.AddChild(row);
+        }
+    }
+
+    private void SetForceActive(string forceId, bool isActive)
+    {
+        if (_syncingVariantControls || _selectedVariant == null)
+        {
+            return;
+        }
+
+        var setup = _selectedVariant.ForceSetups.Find(candidate => candidate.ForceId == forceId);
+        if (setup == null)
+        {
+            return;
+        }
+
+        setup.IsActive = isActive;
+        if (!isActive)
+        {
+            setup.HomeStarId = string.Empty;
+            _selectedVariant.SeatForceAssignments.RemoveAll(assignment => assignment.ForceId == forceId);
+        }
+
+        RebuildVariantForceSetups();
+        RebuildVariantSeatAssignments();
+        MarkVariantDirty();
+    }
+
+    private void UpdateForceHomeStar(string forceId, string starId)
+    {
+        if (_syncingVariantControls || _selectedVariant == null)
+        {
+            return;
+        }
+
+        var setup = _selectedVariant.ForceSetups.Find(candidate => candidate.ForceId == forceId);
+        if (setup != null)
+        {
+            setup.HomeStarId = starId;
+            MarkVariantDirty();
+        }
+    }
+
+    private void UpdateForceStartingShips(string forceId, int ships)
+    {
+        if (_syncingVariantControls || _selectedVariant == null)
+        {
+            return;
+        }
+
+        var setup = _selectedVariant.ForceSetups.Find(candidate => candidate.ForceId == forceId);
+        if (setup != null)
+        {
+            setup.StartingShips = ships;
+            MarkVariantDirty();
+        }
+    }
+
+    private void AddSeatForceAssignment()
+    {
+        if (_selectedVariant == null)
+        {
+            return;
+        }
+
+        var allowedCount = _selectedVariant.AllowedPlayerCounts.FirstOrDefault();
+        var activeForce = _selectedVariant.ForceSetups.FirstOrDefault(setup => setup.IsActive);
+        if (allowedCount == 0 || activeForce == null)
+        {
+            SetStatus("Select an allowed player count and activate a force before adding assignments.");
+            return;
+        }
+
+        _selectedVariant.SeatForceAssignments.Add(new SeatForceAssignmentDefinition
+        {
+            PlayerCount = allowedCount,
+            SeatNumber = 1,
+            ForceId = activeForce.ForceId
+        });
+        RebuildVariantSeatAssignments();
+        MarkVariantDirty();
+    }
+
+    private void RebuildVariantSeatAssignments()
+    {
+        foreach (var child in _variantSeatAssignments.GetChildren())
+        {
+            child.QueueFree();
+        }
+
+        if (_selectedVariant == null)
+        {
+            return;
+        }
+
+        for (var index = 0; index < _selectedVariant.SeatForceAssignments.Count; index++)
+        {
+            var assignmentIndex = index;
+            var assignment = _selectedVariant.SeatForceAssignments[index];
+            var row = new HBoxContainer();
+
+            var playerCountSelector = new OptionButton { CustomMinimumSize = new Vector2(56, 0) };
+            foreach (var playerCount in _selectedVariant.AllowedPlayerCounts)
+            {
+                playerCountSelector.AddItem(playerCount.ToString(), playerCount);
+                if (playerCount == assignment.PlayerCount)
+                {
+                    playerCountSelector.Select(playerCountSelector.ItemCount - 1);
+                }
+            }
+            playerCountSelector.ItemSelected += selected =>
+            {
+                UpdateSeatAssignment(assignmentIndex, playerCount: playerCountSelector.GetItemId((int)selected));
+                RebuildVariantSeatAssignments();
+            };
+            row.AddChild(playerCountSelector);
+
+            var seatInput = CreateIntegerInput(1, Math.Max(1, assignment.PlayerCount), assignment.SeatNumber);
+            seatInput.CustomMinimumSize = new Vector2(58, 0);
+            seatInput.ValueChanged += seat => UpdateSeatAssignment(assignmentIndex, seatNumber: (int)seat);
+            row.AddChild(seatInput);
+
+            var forceSelector = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            var activeForces = _selectedVariant.ForceSetups.Where(setup => setup.IsActive).ToList();
+            foreach (var setup in activeForces)
+            {
+                var force = _players.Forces.Find(candidate => candidate.Id == setup.ForceId);
+                if (force == null)
+                {
+                    continue;
+                }
+
+                forceSelector.AddItem(force.Name);
+                forceSelector.SetItemMetadata(forceSelector.ItemCount - 1, force.Id);
+                if (force.Id == assignment.ForceId)
+                {
+                    forceSelector.Select(forceSelector.ItemCount - 1);
+                }
+            }
+            forceSelector.ItemSelected += selected =>
+                UpdateSeatAssignment(
+                    assignmentIndex,
+                    forceId: forceSelector.GetItemMetadata((int)selected).AsString());
+            row.AddChild(forceSelector);
+
+            var teamInput = new LineEdit
+            {
+                Text = assignment.TeamId,
+                PlaceholderText = "Team",
+                CustomMinimumSize = new Vector2(70, 0)
+            };
+            teamInput.TextChanged += teamId => UpdateSeatAssignment(assignmentIndex, teamId: teamId);
+            row.AddChild(teamInput);
+
+            var removeButton = new Button { Text = "X", CustomMinimumSize = new Vector2(32, 32) };
+            removeButton.Pressed += () =>
+            {
+                _selectedVariant.SeatForceAssignments.RemoveAt(assignmentIndex);
+                RebuildVariantSeatAssignments();
+                MarkVariantDirty();
+            };
+            row.AddChild(removeButton);
+            _variantSeatAssignments.AddChild(row);
+        }
+    }
+
+    private void UpdateSeatAssignment(
+        int index,
+        int? playerCount = null,
+        int? seatNumber = null,
+        string forceId = null,
+        string teamId = null)
+    {
+        if (_syncingVariantControls || _selectedVariant == null || index >= _selectedVariant.SeatForceAssignments.Count)
+        {
+            return;
+        }
+
+        var current = _selectedVariant.SeatForceAssignments[index];
+        var updatedPlayerCount = playerCount ?? current.PlayerCount;
+        _selectedVariant.SeatForceAssignments[index] = new SeatForceAssignmentDefinition
+        {
+            PlayerCount = updatedPlayerCount,
+            SeatNumber = Math.Min(seatNumber ?? current.SeatNumber, updatedPlayerCount),
+            ForceId = forceId ?? current.ForceId,
+            TeamId = teamId ?? current.TeamId
+        };
+        MarkVariantDirty();
+    }
+
+    private void MarkVariantDirty()
+    {
+        _variantDirty = true;
+        UpdateScenarioTitle();
+        SetStatus("Variant has unsaved changes.");
+    }
+
+    private void SaveVariantCatalog()
+    {
+        if (_selectedVariant == null)
+        {
+            SetStatus("Create or select a variant before saving.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_variantScenarioFilePath))
+        {
+            SetStatus("Choose where to save the scenario and its variant.");
+            OpenScenarioFileDialog(save: true, savingVariants: true);
+            return;
+        }
+
+        if (_isDirty)
+        {
+            SetStatus("Save the scenario changes first so the variant uses the current galaxy and forces.");
+            return;
+        }
+
+        var data = new ScenarioData
+        {
+            Scenario = _scenarioDefinition,
+            Galaxy = _galaxy,
+            Players = _players,
+            Rules = _rules,
+            Theme = _theme,
+            Variants = _variants
+        };
+
+        try
+        {
+            _scenarioDefinition = new ScenarioSaver().SaveVariants(_variantScenarioFilePath, data);
+            _variantDirty = false;
+            UpdateScenarioTitle();
+            SetStatus($"Saved variants for scenario '{_scenarioDefinition.Name}'.");
+        }
+        catch (IOException exception)
+        {
+            SetStatus($"Could not save variant: {exception.Message}");
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            SetStatus($"Could not save variant: {exception.Message}");
+        }
+        catch (ArgumentException exception)
+        {
+            SetStatus($"Could not save variant: {exception.Message}");
+        }
+        catch (InvalidDataException exception)
+        {
+            SetStatus($"Could not save variant: {exception.Message}");
+        }
+    }
+
+    private void RebuildForceEditors()
+    {
+        if (_forcesList == null)
+        {
+            return;
+        }
+
+        foreach (var child in _forcesList.GetChildren())
+        {
+            child.QueueFree();
+        }
+
+        for (var index = 0; index < _players.Forces.Count; index++)
+        {
+            var forceIndex = index;
+            var force = _players.Forces[index];
+            var row = new HBoxContainer();
+            row.AddChild(new Label
+            {
+                Text = $"Force {index + 1}",
+                CustomMinimumSize = new Vector2(55, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var nameInput = new LineEdit
+            {
+                Text = force.Name,
+                PlaceholderText = "Force name",
+                SizeFlagsHorizontal = SizeFlags.ExpandFill
+            };
+            nameInput.TextChanged += name => UpdateForceName(forceIndex, name);
+            row.AddChild(nameInput);
+
+            var colorButton = new ColorPickerButton
+            {
+                Color = ParseColor(force.Color),
+                CustomMinimumSize = new Vector2(40, 32)
+            };
+            var colorPicker = colorButton.GetPicker();
+            colorPicker.HexVisible = true;
+            colorPicker.EditAlpha = false;
+            colorButton.ColorChanged += color => UpdateForceColor(forceIndex, color);
+            row.AddChild(colorButton);
+
+            var removeButton = new Button
+            {
+                Text = "X",
+                CustomMinimumSize = new Vector2(32, 32),
+                Disabled = _players.Forces.Count <= 2
+            };
+            removeButton.Pressed += () => RemoveForce(force.Id);
+            row.AddChild(removeButton);
+            _forcesList.AddChild(row);
+        }
+    }
+
+    private void AddForce()
+    {
+        var index = 1;
+        while (_players.Forces.Any(force => force.Id == $"force-{index}"))
+        {
+            index++;
+        }
+
+        _players.Forces.Add(new ForceDefinition
+        {
+            Id = $"force-{index}",
+            Name = $"Force {index}",
+            Color = GetDefaultForceColor(index - 1)
+        });
+        foreach (var variant in _variants.Variants)
+        {
+            variant.ForceSetups.Add(new VariantForceSetupDefinition { ForceId = $"force-{index}" });
+        }
+        RebuildForceEditors();
+        RebuildVariantForceSetups();
+        MarkDirty();
+        MarkVariantDirty();
+    }
+
+    private void RemoveForce(string forceId)
+    {
+        if (_players.Forces.Count <= 2)
+        {
+            SetStatus("A scenario must have at least two forces.");
+            return;
+        }
+
+        _players.Forces.RemoveAll(force => force.Id == forceId);
+        foreach (var variant in _variants.Variants)
+        {
+            variant.ForceSetups.RemoveAll(setup => setup.ForceId == forceId);
+            variant.SeatForceAssignments.RemoveAll(assignment => assignment.ForceId == forceId);
+        }
+        RebuildForceEditors();
+        RebuildVariantForceSetups();
+        RebuildVariantSeatAssignments();
+        MarkDirty();
+        MarkVariantDirty();
+    }
+
+    private void UpdateForceName(int index, string name)
+    {
+        var current = _players.Forces[index];
+        _players.Forces[index] = new ForceDefinition
+        {
+            Id = current.Id,
+            Name = name,
+            Color = current.Color
+        };
+        MarkDirty();
+    }
+
+    private void UpdateForceColor(int index, Color color)
+    {
+        var current = _players.Forces[index];
+        _players.Forces[index] = new ForceDefinition
+        {
+            Id = current.Id,
+            Name = current.Name,
+            Color = ToHtmlColor(color)
+        };
+        MarkDirty();
     }
 
     private void BuildStarControls(VBoxContainer sidebar)
@@ -592,6 +1296,18 @@ public partial class Main : Control
             sizeSelector.ItemSelected += selected => UpdateStarTypeSize(typeIndex, (StarSize)selected);
             row.AddChild(sizeSelector);
 
+            row.AddChild(new Label
+            {
+                Text = "Z",
+                TooltipText = "Vertical coordinate (zero or negative).",
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var zInput = CreateIntegerInput(int.MinValue, 0, starType.ZCoordinate);
+            zInput.CustomMinimumSize = new Vector2(72, 0);
+            zInput.TooltipText = "Vertical coordinate (zero or negative).";
+            zInput.ValueChanged += value => UpdateStarTypeZCoordinate(typeIndex, (int)value);
+            row.AddChild(zInput);
+
             var removeButton = new Button
             {
                 Text = "X",
@@ -621,6 +1337,50 @@ public partial class Main : Control
         RefreshStarTypeSelector();
         UpdateAddStarButton();
         MarkDirty();
+    }
+
+    private void UpdateStarTypeZCoordinate(int index, int zCoordinate)
+    {
+        var current = _galaxy.StarTypes[index];
+        if (current.ZCoordinate == zCoordinate)
+        {
+            return;
+        }
+
+        _galaxy.StarTypes[index] = new StarTypeDefinition
+        {
+            Id = current.Id,
+            Name = current.Name,
+            DisplayColor = current.DisplayColor,
+            ProductionValue = current.ProductionValue,
+            Size = current.Size,
+            ZCoordinate = zCoordinate
+        };
+        _galaxyCanvas.QueueRedraw();
+        MarkDirty();
+    }
+
+    private void ToggleTravelDistanceTestMode()
+    {
+        _galaxyCanvas.TravelDistanceTestMode = !_galaxyCanvas.TravelDistanceTestMode;
+        _galaxyCanvas.TravelDistanceOriginStarId = string.Empty;
+        _travelDistanceModeButton.Text = _galaxyCanvas.TravelDistanceTestMode
+            ? "Exit Travel Distance Test"
+            : "Travel Distance Test: Off";
+        _galaxyCanvas.QueueRedraw();
+        SetStatus(_galaxyCanvas.TravelDistanceTestMode
+            ? "Travel distance test mode: click a star to display distances to the other stars."
+            : "Travel distance test mode disabled.");
+    }
+
+    private void OnTravelDistanceOriginSelected(string starId)
+    {
+        _galaxyCanvas.TravelDistanceOriginStarId = starId;
+        _galaxyCanvas.QueueRedraw();
+        var star = _galaxy.Stars.Find(candidate => candidate.Id == starId);
+        SetStatus(star == null
+            ? "Select a star to display travel distances."
+            : $"Showing travel distances from '{star.Name}'. Click another star to change the origin.");
     }
 
     private void RequestRemoveStarType(string starTypeId)
@@ -658,7 +1418,6 @@ public partial class Main : Control
             _editingStarId = string.Empty;
             _starForm.Visible = false;
         }
-
         RebuildStarTypeEditors();
         RefreshStarTypeSelector();
         UpdateAddStarButton();
@@ -682,7 +1441,8 @@ public partial class Main : Control
             Name = name,
             DisplayColor = current.DisplayColor,
             ProductionValue = current.ProductionValue,
-            Size = current.Size
+            Size = current.Size,
+            ZCoordinate = current.ZCoordinate
         };
         RefreshStarTypeSelector();
         MarkDirty();
@@ -697,7 +1457,8 @@ public partial class Main : Control
             Name = current.Name,
             DisplayColor = ToHtmlColor(color),
             ProductionValue = current.ProductionValue,
-            Size = current.Size
+            Size = current.Size,
+            ZCoordinate = current.ZCoordinate
         };
         _galaxyCanvas?.QueueRedraw();
         MarkDirty();
@@ -712,7 +1473,8 @@ public partial class Main : Control
             Name = current.Name,
             DisplayColor = current.DisplayColor,
             ProductionValue = current.ProductionValue,
-            Size = size
+            Size = size,
+            ZCoordinate = current.ZCoordinate
         };
         _galaxyCanvas.QueueRedraw();
         MarkDirty();
@@ -847,6 +1609,9 @@ public partial class Main : Control
         _rowsInput.Value = _galaxy.Rows;
         _columnsInput.Value = _galaxy.Columns;
         _playerCountInput.Value = _players.Players.Count;
+        _smallStarFontSizeInput.Value = _galaxy.SmallStarFontSizePercent;
+        _mediumStarFontSizeInput.Value = _galaxy.MediumStarFontSizePercent;
+        _largeStarFontSizeInput.Value = _galaxy.LargeStarFontSizePercent;
         _syncingControls = false;
     }
 
@@ -1084,7 +1849,7 @@ public partial class Main : Control
 
     private void RequestLoadScenario()
     {
-        if (!_isDirty)
+        if (!_isDirty && !_variantDirty)
         {
             OpenScenarioFileDialog(save: false);
             return;
@@ -1105,7 +1870,7 @@ public partial class Main : Control
         dialog.PopupCentered();
     }
 
-    private void OpenScenarioFileDialog(bool save)
+    private void OpenScenarioFileDialog(bool save, bool savingVariants = false)
     {
         var initialDirectory = Path.Combine(ProjectSettings.GlobalizePath("user://"), "Scenarios", "4000AD");
         try
@@ -1137,6 +1902,11 @@ public partial class Main : Control
             if (save)
             {
                 SaveScenarioTo(path);
+                if (savingVariants && !string.IsNullOrWhiteSpace(_variantScenarioFilePath))
+                {
+                    _variantDirty = false;
+                    UpdateScenarioTitle();
+                }
             }
             else
             {
@@ -1163,13 +1933,27 @@ public partial class Main : Control
             Galaxy = _galaxy,
             Players = _players,
             Rules = _rules,
-            Theme = _theme
+            Theme = _theme,
+            Variants = _variants
         };
 
         try
         {
             new ScenarioSaver().Save(path, data, _backgroundImageSourcePath);
             _scenarioFilePath = path;
+            _variantScenarioFilePath = path;
+            _scenarioDefinition = new ScenarioDefinition
+            {
+                SchemaVersion = _scenarioDefinition.SchemaVersion,
+                Id = _scenarioDefinition.Id,
+                Name = _scenarioDefinition.Name,
+                GalaxyFile = $"{Path.GetFileNameWithoutExtension(path)}.galaxy.json",
+                PlayersFile = $"{Path.GetFileNameWithoutExtension(path)}.players.json",
+                RulesFile = $"{Path.GetFileNameWithoutExtension(path)}.rules.json",
+                ThemeFile = $"{Path.GetFileNameWithoutExtension(path)}.theme.json",
+                VariantsFile = $"{Path.GetFileNameWithoutExtension(path)}.variants.json"
+            };
+            _variantDirty = false;
             if (!string.IsNullOrWhiteSpace(_galaxy.BackgroundImageFile))
             {
                 _backgroundImageSourcePath = Path.Combine(
@@ -1222,6 +2006,9 @@ public partial class Main : Control
         _players = scenario.Players;
         _rules = scenario.Rules;
         _theme = scenario.Theme;
+        _variants = scenario.Variants;
+        _variantScenarioFilePath = path;
+        _variantDirty = false;
         _syncingControls = true;
         _backgroundColorPicker.Color = ParseColor(_galaxy.BackgroundColor);
         _sectorLineColorPicker.Color = ParseColor(_galaxy.SectorLineColor);
@@ -1232,8 +2019,11 @@ public partial class Main : Control
         _selectedColumn = -1;
 
         _galaxyCanvas.Galaxy = _galaxy;
+        _galaxyCanvas.TravelDistanceTestMode = false;
+        _galaxyCanvas.TravelDistanceOriginStarId = string.Empty;
         _galaxyCanvas.SelectedRow = -1;
         _galaxyCanvas.SelectedColumn = -1;
+        _travelDistanceModeButton.Text = "Travel Distance Test: Off";
         var backgroundImageLoaded = LoadBackgroundImageForScenario(path);
         _galaxyCanvas.QueueRedraw();
         _selectionLabel.Text = "Select a sector to add a star.";
@@ -1244,6 +2034,9 @@ public partial class Main : Control
         _starResourcesInput.ButtonPressed = false;
         _starHomeInput.ButtonPressed = false;
         _placeStarButton.Disabled = true;
+        RebuildForceEditors();
+        RebuildVariantSelector();
+        SelectVariant(_variants.Variants.FirstOrDefault()?.Id ?? string.Empty);
         RebuildStarTypeEditors();
         RefreshStarTypeSelector();
         UpdateAddStarButton();
@@ -1272,7 +2065,7 @@ public partial class Main : Control
         if (_scenarioTitleLabel != null && _scenarioDefinition != null)
         {
             _scenarioTitleLabel.Text =
-                $"4000 A.D. Scenario Editor - {_scenarioDefinition.Name}{(_isDirty ? " *" : string.Empty)}";
+                $"4000 A.D. Scenario Editor - {_scenarioDefinition.Name}{(_isDirty || _variantDirty ? " *" : string.Empty)}";
         }
     }
 
@@ -1351,11 +2144,17 @@ public partial class Main : Control
         return colors[index % colors.Length];
     }
 
+    private static string GetDefaultForceColor(int index)
+    {
+        string[] colors = ["#E57373", "#C62828", "#81C784", "#2E7D32"];
+        return colors[index % colors.Length];
+    }
+
     private static Color ParseColor(string value)
     {
         if (value.Length == 7
             && value[0] == '#'
-            && uint.TryParse(value.Substring(1), System.Globalization.NumberStyles.HexNumber,
+            && uint.TryParse(value.AsSpan(1), System.Globalization.NumberStyles.HexNumber,
                 System.Globalization.CultureInfo.InvariantCulture, out var rgb))
         {
             return new Color(

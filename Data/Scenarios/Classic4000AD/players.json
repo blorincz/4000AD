@@ -13,5 +13,27 @@
       "isAi": false
     }
   ],
+  "forces": [
+    {
+      "id": "force-light-red",
+      "name": "Light Red",
+      "color": "#E57373"
+    },
+    {
+      "id": "force-red",
+      "name": "Red",
+      "color": "#C62828"
+    },
+    {
+      "id": "force-light-green",
+      "name": "Light Green",
+      "color": "#81C784"
+    },
+    {
+      "id": "force-green",
+      "name": "Green",
+      "color": "#2E7D32"
+    }
+  ],
   "startingAssets": []
 }

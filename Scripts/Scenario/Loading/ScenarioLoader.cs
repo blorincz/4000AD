@@ -26,7 +26,10 @@ public sealed class ScenarioLoader
             Galaxy = ReadJson<GalaxyDefinition>(directory + scenario.GalaxyFile),
             Players = ReadJson<PlayersDefinition>(directory + scenario.PlayersFile),
             Rules = ReadJson<RulesDefinition>(directory + scenario.RulesFile),
-            Theme = ReadJson<ThemeDefinition>(directory + scenario.ThemeFile)
+            Theme = ReadJson<ThemeDefinition>(directory + scenario.ThemeFile),
+            Variants = string.IsNullOrWhiteSpace(scenario.VariantsFile)
+                ? new VariantCatalogDefinition()
+                : ReadJson<VariantCatalogDefinition>(directory + scenario.VariantsFile)
         };
 
         var errors = ScenarioValidator.Validate(data);

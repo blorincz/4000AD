@@ -7,4 +7,5 @@ public sealed class ScenarioData
     public required PlayersDefinition Players { get; init; }
     public required RulesDefinition Rules { get; init; }
     public required ThemeDefinition Theme { get; init; }
+    public VariantCatalogDefinition Variants { get; init; } = new();
 }

@@ -1,3 +1,190 @@
 {
-  "variants": []
+  "variants": [
+    {
+      "id": "variant-1",
+      "name": "3 Independents",
+      "allowedPlayerCounts": [
+        3
+      ],
+      "forceSetups": [
+        {
+          "forceId": "force-light-red",
+          "isActive": true,
+          "homeStarId": "star-3",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-red",
+          "isActive": true,
+          "homeStarId": "star-39",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-light-green",
+          "isActive": true,
+          "homeStarId": "star-21",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-green",
+          "isActive": false,
+          "homeStarId": "",
+          "startingShips": 15
+        }
+      ],
+      "seatForceAssignments": []
+    },
+    {
+      "id": "variant-2",
+      "name": "4 Independents",
+      "allowedPlayerCounts": [
+        4
+      ],
+      "forceSetups": [
+        {
+          "forceId": "force-light-red",
+          "isActive": true,
+          "homeStarId": "star-3",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-red",
+          "isActive": true,
+          "homeStarId": "star-12",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-light-green",
+          "isActive": true,
+          "homeStarId": "star-39",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-green",
+          "isActive": true,
+          "homeStarId": "star-47",
+          "startingShips": 15
+        }
+      ],
+      "seatForceAssignments": []
+    },
+    {
+      "id": "variant-3",
+      "name": "2 Alliance",
+      "allowedPlayerCounts": [
+        2
+      ],
+      "forceSetups": [
+        {
+          "forceId": "force-light-red",
+          "isActive": true,
+          "homeStarId": "star-3",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-red",
+          "isActive": true,
+          "homeStarId": "star-12",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-light-green",
+          "isActive": true,
+          "homeStarId": "star-39",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-green",
+          "isActive": true,
+          "homeStarId": "star-47",
+          "startingShips": 15
+        }
+      ],
+      "seatForceAssignments": [
+        {
+          "playerCount": 2,
+          "seatNumber": 1,
+          "forceId": "force-light-red",
+          "teamId": "Red"
+        },
+        {
+          "playerCount": 2,
+          "seatNumber": 1,
+          "forceId": "force-red",
+          "teamId": "Red"
+        },
+        {
+          "playerCount": 2,
+          "seatNumber": 2,
+          "forceId": "force-light-green",
+          "teamId": "Green"
+        },
+        {
+          "playerCount": 2,
+          "seatNumber": 2,
+          "forceId": "force-green",
+          "teamId": "Green"
+        }
+      ]
+    },
+    {
+      "id": "variant-4",
+      "name": "4 Alliance",
+      "allowedPlayerCounts": [
+        4
+      ],
+      "forceSetups": [
+        {
+          "forceId": "force-light-red",
+          "isActive": true,
+          "homeStarId": "",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-red",
+          "isActive": true,
+          "homeStarId": "",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-light-green",
+          "isActive": true,
+          "homeStarId": "",
+          "startingShips": 15
+        },
+        {
+          "forceId": "force-green",
+          "isActive": true,
+          "homeStarId": "",
+          "startingShips": 15
+        }
+      ],
+      "seatForceAssignments": [
+        {
+          "playerCount": 4,
+          "seatNumber": 1,
+          "forceId": "force-light-red",
+          "teamId": "Red"
+        },
+        {
+          "playerCount": 4,
+          "seatNumber": 2,
+          "forceId": "force-red",
+          "teamId": "Red"
+        },
+        {
+          "playerCount": 4,
+          "seatNumber": 3,
+          "forceId": "force-light-green",
+          "teamId": "Green"
+        },
+        {
+          "playerCount": 4,
+          "seatNumber": 4,
+          "forceId": "force-green",
+          "teamId": "Green"
+        }
+      ]
+    }
+  ]
 }

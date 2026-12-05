@@ -1,16 +1,96 @@
 {
-  "rows": 1,
-  "columns": 1,
-  "backgroundColor": "#191970",
-  "sectorLineColor": "#000000",
+  "rows": 4,
+  "columns": 3,
+  "backgroundColor": "#441EA2",
+  "smallStarFontSizePercent": 18,
+  "mediumStarFontSizePercent": 16,
+  "largeStarFontSizePercent": 20,
+  "sectorLineColor": "#041924",
   "sectorLineWidth": 2,
   "sectors": [
     {
       "id": "sector-r1-c1",
-      "name": "",
-      "color": "#191970",
+      "name": "C",
+      "color": "",
       "row": 0,
       "column": 0
+    },
+    {
+      "id": "sector-r1-c2",
+      "name": "B",
+      "color": "",
+      "row": 0,
+      "column": 1
+    },
+    {
+      "id": "sector-r1-c3",
+      "name": "A",
+      "color": "",
+      "row": 0,
+      "column": 2
+    },
+    {
+      "id": "sector-r2-c1",
+      "name": "D",
+      "color": "",
+      "row": 1,
+      "column": 0
+    },
+    {
+      "id": "sector-r2-c2",
+      "name": "E",
+      "color": "",
+      "row": 1,
+      "column": 1
+    },
+    {
+      "id": "sector-r2-c3",
+      "name": "F",
+      "color": "",
+      "row": 1,
+      "column": 2
+    },
+    {
+      "id": "sector-r3-c1",
+      "name": "I",
+      "color": "",
+      "row": 2,
+      "column": 0
+    },
+    {
+      "id": "sector-r3-c2",
+      "name": "H",
+      "color": "",
+      "row": 2,
+      "column": 1
+    },
+    {
+      "id": "sector-r3-c3",
+      "name": "G",
+      "color": "",
+      "row": 2,
+      "column": 2
+    },
+    {
+      "id": "sector-r4-c1",
+      "name": "L",
+      "color": "",
+      "row": 3,
+      "column": 0
+    },
+    {
+      "id": "sector-r4-c2",
+      "name": "K",
+      "color": "",
+      "row": 3,
+      "column": 1
+    },
+    {
+      "id": "sector-r4-c3",
+      "name": "J",
+      "color": "",
+      "row": 3,
+      "column": 2
     }
   ],
   "starTypes": [
@@ -27,10 +107,635 @@
       "name": "Orange",
       "displayColor": "#FF8C00",
       "productionValue": 0,
-      "size": "medium",
-      "zCoordinate": 0
+      "size": "small",
+      "zCoordinate": -1
     }
   ],
-  "stars": [],
+  "stars": [
+    {
+      "id": "star-1",
+      "name": "AVIOR",
+      "sectorId": "sector-r1-c1",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.25,
+        "y": 0.2
+      }
+    },
+    {
+      "id": "star-2",
+      "name": "Alhena",
+      "sectorId": "sector-r1-c1",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.37
+      }
+    },
+    {
+      "id": "star-3",
+      "name": "REGULUS",
+      "sectorId": "sector-r1-c1",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": true,
+      "position": {
+        "x": 0.15,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-4",
+      "name": "ADHARA",
+      "sectorId": "sector-r1-c1",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.65,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-5",
+      "name": "BETELGEUSE",
+      "sectorId": "sector-r1-c2",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.15,
+        "y": 0.25
+      }
+    },
+    {
+      "id": "star-6",
+      "name": "RIGEL",
+      "sectorId": "sector-r1-c2",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.8,
+        "y": 0.2
+      }
+    },
+    {
+      "id": "star-7",
+      "name": "CANOPUS",
+      "sectorId": "sector-r1-c2",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.25,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-8",
+      "name": "BELLATRIX",
+      "sectorId": "sector-r1-c2",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.7,
+        "y": 0.75
+      }
+    },
+    {
+      "id": "star-9",
+      "name": "MIRFAK",
+      "sectorId": "sector-r1-c3",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.15,
+        "y": 0.15
+      }
+    },
+    {
+      "id": "star-10",
+      "name": "MENKAR",
+      "sectorId": "sector-r1-c3",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.15
+      }
+    },
+    {
+      "id": "star-11",
+      "name": "ALDEBARAN",
+      "sectorId": "sector-r1-c3",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.1,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-12",
+      "name": "ALGOL",
+      "sectorId": "sector-r1-c3",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": true,
+      "position": {
+        "x": 0.6,
+        "y": 0.75
+      }
+    },
+    {
+      "id": "star-13",
+      "name": "ALPHARD",
+      "sectorId": "sector-r2-c1",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.35,
+        "y": 0.2
+      }
+    },
+    {
+      "id": "star-14",
+      "name": "POLLUX",
+      "sectorId": "sector-r2-c1",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.9,
+        "y": 0.2
+      }
+    },
+    {
+      "id": "star-15",
+      "name": "MERAK",
+      "sectorId": "sector-r2-c1",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.15,
+        "y": 0.75
+      }
+    },
+    {
+      "id": "star-16",
+      "name": "DENEBOLA",
+      "sectorId": "sector-r2-c1",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-17",
+      "name": "CASTOR",
+      "sectorId": "sector-r2-c2",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.2,
+        "y": 0.35
+      }
+    },
+    {
+      "id": "star-18",
+      "name": "CAPELLA",
+      "sectorId": "sector-r2-c2",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.25
+      }
+    },
+    {
+      "id": "star-19",
+      "name": "PROCYON",
+      "sectorId": "sector-r2-c2",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.25,
+        "y": 0.75
+      }
+    },
+    {
+      "id": "star-20",
+      "name": "SIRIUS",
+      "sectorId": "sector-r2-c2",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.65,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-21",
+      "name": "MIRA",
+      "sectorId": "sector-r2-c3",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": true,
+      "position": {
+        "x": 0.35,
+        "y": 0.25
+      }
+    },
+    {
+      "id": "star-22",
+      "name": "HAMAL",
+      "sectorId": "sector-r2-c3",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.35
+      }
+    },
+    {
+      "id": "star-23",
+      "name": "POLARIS",
+      "sectorId": "sector-r2-c3",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.1,
+        "y": 0.8
+      }
+    },
+    {
+      "id": "star-24",
+      "name": "ACHERNAR",
+      "sectorId": "sector-r2-c3",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.65,
+        "y": 0.75
+      }
+    },
+    {
+      "id": "star-25",
+      "name": "ACRUX",
+      "sectorId": "sector-r3-c1",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.15,
+        "y": 0.15
+      }
+    },
+    {
+      "id": "star-26",
+      "name": "ARCTURUS",
+      "sectorId": "sector-r3-c1",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.85,
+        "y": 0.25
+      }
+    },
+    {
+      "id": "star-27",
+      "name": "ALKAID",
+      "sectorId": "sector-r3-c1",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.2,
+        "y": 0.6
+      }
+    },
+    {
+      "id": "star-28",
+      "name": "SPICA",
+      "sectorId": "sector-r3-c1",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-29",
+      "name": "ALPHA CENTAURI",
+      "sectorId": "sector-r3-c2",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.4,
+        "y": 0.3
+      }
+    },
+    {
+      "id": "star-30",
+      "name": "SOL",
+      "sectorId": "sector-r3-c2",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.1
+      }
+    },
+    {
+      "id": "star-31",
+      "name": "GEMMA",
+      "sectorId": "sector-r3-c2",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.15,
+        "y": 0.75
+      }
+    },
+    {
+      "id": "star-32",
+      "name": "ALTAIR",
+      "sectorId": "sector-r3-c2",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.85,
+        "y": 0.6
+      }
+    },
+    {
+      "id": "star-33",
+      "name": "ALPHERATZ",
+      "sectorId": "sector-r3-c3",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.25,
+        "y": 0.25
+      }
+    },
+    {
+      "id": "star-34",
+      "name": "ALGENIB",
+      "sectorId": "sector-r3-c3",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.15
+      }
+    },
+    {
+      "id": "star-35",
+      "name": "FOMALHAUT",
+      "sectorId": "sector-r3-c3",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.15,
+        "y": 0.8
+      }
+    },
+    {
+      "id": "star-36",
+      "name": "MARKAB",
+      "sectorId": "sector-r3-c3",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.7,
+        "y": 0.75
+      }
+    },
+    {
+      "id": "star-37",
+      "name": "THUBAN",
+      "sectorId": "sector-r4-c1",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.2,
+        "y": 0.15
+      }
+    },
+    {
+      "id": "star-38",
+      "name": "ATRIA",
+      "sectorId": "sector-r4-c1",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.9,
+        "y": 0.2
+      }
+    },
+    {
+      "id": "star-39",
+      "name": "ANTARES",
+      "sectorId": "sector-r4-c1",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": true,
+      "position": {
+        "x": 0.25,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-40",
+      "name": "RUTILICUS",
+      "sectorId": "sector-r4-c1",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.7
+      }
+    },
+    {
+      "id": "star-41",
+      "name": "SABIK",
+      "sectorId": "sector-r4-c2",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.25,
+        "y": 0.15
+      }
+    },
+    {
+      "id": "star-42",
+      "name": "VEGA",
+      "sectorId": "sector-r4-c2",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.65,
+        "y": 0.05
+      }
+    },
+    {
+      "id": "star-43",
+      "name": "SARGAS",
+      "sectorId": "sector-r4-c2",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.35,
+        "y": 0.85
+      }
+    },
+    {
+      "id": "star-44",
+      "name": "ALBIREO",
+      "sectorId": "sector-r4-c2",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.75,
+        "y": 0.75
+      }
+    },
+    {
+      "id": "star-45",
+      "name": "ALDERAMIN",
+      "sectorId": "sector-r4-c3",
+      "starTypeId": "star-type-1",
+      "hasPopulation": true,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.4,
+        "y": 0.1
+      }
+    },
+    {
+      "id": "star-46",
+      "name": "ENIF",
+      "sectorId": "sector-r4-c3",
+      "starTypeId": "star-type-2",
+      "hasPopulation": false,
+      "hasResources": false,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.85,
+        "y": 0.35
+      }
+    },
+    {
+      "id": "star-47",
+      "name": "PAVO",
+      "sectorId": "sector-r4-c3",
+      "starTypeId": "star-type-2",
+      "hasPopulation": true,
+      "hasResources": true,
+      "isHomeStar": true,
+      "position": {
+        "x": 0.1,
+        "y": 0.55
+      }
+    },
+    {
+      "id": "star-48",
+      "name": "DENEB",
+      "sectorId": "sector-r4-c3",
+      "starTypeId": "star-type-1",
+      "hasPopulation": false,
+      "hasResources": true,
+      "isHomeStar": false,
+      "position": {
+        "x": 0.65,
+        "y": 0.85
+      }
+    }
+  ],
   "warpRoutes": []
 }

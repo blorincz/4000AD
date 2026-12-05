@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Godot;
 
 namespace Game.Scenarios;
 
@@ -20,7 +19,7 @@ public sealed class ScenarioSaver
         Save(scenarioFilePath, data, null);
     }
 
-    public void Save(string scenarioFilePath, ScenarioData data, string backgroundImageSourcePath)
+    public void Save(string scenarioFilePath, ScenarioData data, string? backgroundImageSourcePath)
     {
         var errors = ScenarioValidator.Validate(data);
         if (errors.Count > 0)
@@ -29,7 +28,7 @@ public sealed class ScenarioSaver
                 $"Scenario '{data.Scenario.Id}' is invalid:{System.Environment.NewLine}- {string.Join($"{System.Environment.NewLine}- ", errors)}");
         }
 
-        var absoluteScenarioPath = ToAbsolutePath(scenarioFilePath);
+        var absoluteScenarioPath = Path.GetFullPath(scenarioFilePath);
         var directory = Path.GetDirectoryName(absoluteScenarioPath);
         if (string.IsNullOrWhiteSpace(directory))
         {
@@ -102,7 +101,7 @@ public sealed class ScenarioSaver
                 $"Scenario '{data.Scenario.Id}' is invalid:{System.Environment.NewLine}- {string.Join($"{System.Environment.NewLine}- ", errors)}");
         }
 
-        var absoluteScenarioPath = ToAbsolutePath(scenarioFilePath);
+        var absoluteScenarioPath = Path.GetFullPath(scenarioFilePath);
         var directory = Path.GetDirectoryName(absoluteScenarioPath);
         if (string.IsNullOrWhiteSpace(directory))
         {
@@ -126,17 +125,6 @@ public sealed class ScenarioSaver
         WriteJson(Path.Combine(directory, variantsFile), data.Variants);
         WriteJson(absoluteScenarioPath, scenario);
         return scenario;
-    }
-
-    private static string ToAbsolutePath(string path)
-    {
-        if (path.StartsWith("res://", StringComparison.Ordinal)
-            || path.StartsWith("user://", StringComparison.Ordinal))
-        {
-            return ProjectSettings.GlobalizePath(path);
-        }
-
-        return Path.GetFullPath(path);
     }
 
     private static void WriteJson<T>(string path, T data)

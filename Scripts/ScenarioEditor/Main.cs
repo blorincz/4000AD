@@ -72,7 +72,8 @@ public partial class Main : Control
 
     private void InitializeScenario()
     {
-        var scenario = new ScenarioLoader().Load("res://Data/Scenarios/Classic4000AD/scenario.json");
+        var scenario = new ScenarioLoader().Load(
+            ProjectSettings.GlobalizePath("res://Data/Scenarios/Classic4000AD/scenario.json"));
         _scenarioDefinition = scenario.Scenario;
         _galaxy = scenario.Galaxy;
         _players = scenario.Players;

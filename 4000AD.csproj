@@ -3,4 +3,10 @@
     <TargetFramework>net10.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Game.Core/**/*.cs" />
+    <Compile Remove="Game.Cli/**/*.cs" />
+    <Compile Remove="Game.Core.Tests/**/*.cs" />
+    <ProjectReference Include="Game.Core\Game.Core.csproj" />
+  </ItemGroup>
 </Project>

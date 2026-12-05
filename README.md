@@ -3,3 +3,21 @@
 A 2D project built with Godot 4.7.2 .NET.
 
 Open `project.godot` with the Godot .NET editor to run the project.
+
+## Headless game play
+
+The standalone .NET CLI creates a game state from a scenario and variant, then prints a JSON snapshot:
+
+```powershell
+dotnet run --project Game.Cli\Game.Cli.csproj -- --variant variant-3 --players 2 --interactive
+```
+
+The numbered prompt supports Depart, inspect state, and finish the current force's movement. Depart choices
+list numbered origin stars and destinations with calculated travel times. Existing warps travel and arrive
+automatically at the start of their force's movement step. Combat and other game actions are not implemented yet.
+
+Run the core movement tests with:
+
+```powershell
+dotnet test Game.Core.Tests\Game.Core.Tests.csproj
+```

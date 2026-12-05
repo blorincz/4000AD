@@ -1,3 +1,6 @@
 <Solution>
   <Project Path="4000AD.csproj" />
+  <Project Path="Game.Core/Game.Core.csproj" />
+  <Project Path="Game.Cli/Game.Cli.csproj" />
+  <Project Path="Game.Core.Tests/Game.Core.Tests.csproj" />
 </Solution>

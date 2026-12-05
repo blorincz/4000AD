@@ -51,8 +51,8 @@ public sealed class ScenarioSaver
             VariantsFile = $"{fileStem}.variants.json"
         };
 
-        var galaxyToSave = data.Galaxy;
-        var backgroundImageFile = data.Galaxy.BackgroundImageFile;
+        var themeToSave = data.Theme;
+        var boardImageFile = data.Theme.BoardImage;
         if (backgroundImageSourcePath != null)
         {
             if (!string.IsNullOrWhiteSpace(backgroundImageSourcePath))
@@ -64,32 +64,32 @@ public sealed class ScenarioSaver
                     throw new ArgumentException("The background image file must have an extension.", nameof(backgroundImageSourcePath));
                 }
 
-                var imageFileName = $"{fileStem}.background{imageExtension}";
+                var imageFileName = $"{fileStem}.board{imageExtension}";
                 var absoluteImageTargetPath = Path.Combine(directory, imageFileName);
                 if (!string.Equals(absoluteImageSourcePath, absoluteImageTargetPath, StringComparison.OrdinalIgnoreCase))
                 {
                     File.Copy(absoluteImageSourcePath, absoluteImageTargetPath, overwrite: true);
                 }
 
-                backgroundImageFile = imageFileName;
+                boardImageFile = imageFileName;
             }
             else
             {
-                backgroundImageFile = string.Empty;
+                boardImageFile = string.Empty;
             }
 
-            galaxyToSave = CopyGalaxyWithBackgroundImageFile(data.Galaxy, backgroundImageFile);
+            themeToSave = CopyThemeWithBoardImage(data.Theme, boardImageFile);
         }
 
-        WriteJson(Path.Combine(directory, definition.GalaxyFile), galaxyToSave);
+        WriteJson(Path.Combine(directory, definition.GalaxyFile), data.Galaxy);
         WriteJson(Path.Combine(directory, definition.PlayersFile), data.Players);
         WriteJson(Path.Combine(directory, definition.RulesFile), data.Rules);
-        WriteJson(Path.Combine(directory, definition.ThemeFile), data.Theme);
+        WriteJson(Path.Combine(directory, definition.ThemeFile), themeToSave);
         WriteJson(Path.Combine(directory, definition.VariantsFile), data.Variants);
         WriteJson(absoluteScenarioPath, definition);
         if (backgroundImageSourcePath != null)
         {
-            data.Galaxy.BackgroundImageFile = backgroundImageFile;
+            data.Theme.BoardImage = boardImageFile;
         }
     }
 
@@ -144,25 +144,16 @@ public sealed class ScenarioSaver
         File.WriteAllText(path, JsonSerializer.Serialize(data, JsonOptions));
     }
 
-    private static GalaxyDefinition CopyGalaxyWithBackgroundImageFile(
-        GalaxyDefinition galaxy,
-        string backgroundImageFile)
+    private static ThemeDefinition CopyThemeWithBoardImage(
+        ThemeDefinition theme,
+        string boardImageFile)
     {
-        return new GalaxyDefinition
+        return new ThemeDefinition
         {
-            Rows = galaxy.Rows,
-            Columns = galaxy.Columns,
-            BackgroundColor = galaxy.BackgroundColor,
-            BackgroundImageFile = backgroundImageFile,
-            SmallStarFontSizePercent = galaxy.SmallStarFontSizePercent,
-            MediumStarFontSizePercent = galaxy.MediumStarFontSizePercent,
-            LargeStarFontSizePercent = galaxy.LargeStarFontSizePercent,
-            SectorLineColor = galaxy.SectorLineColor,
-            SectorLineWidth = galaxy.SectorLineWidth,
-            Sectors = galaxy.Sectors,
-            StarTypes = galaxy.StarTypes,
-            Stars = galaxy.Stars,
-            WarpRoutes = galaxy.WarpRoutes
+            BoardImage = boardImageFile,
+            FleetImage = theme.FleetImage,
+            Colors = theme.Colors,
+            Audio = theme.Audio
         };
     }
 }

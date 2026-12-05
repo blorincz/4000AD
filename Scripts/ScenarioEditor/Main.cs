@@ -116,6 +116,11 @@ public partial class Main : Control
         var loadButton = new Button { Text = "Load" };
         loadButton.Pressed += RequestLoadScenario;
         header.AddChild(loadButton);
+
+        var mainMenuButton = new Button { Text = "Main Menu" };
+        mainMenuButton.Pressed += ReturnToMainMenu;
+        header.AddChild(mainMenuButton);
+
         UpdateScenarioTitle();
 
         var content = new HBoxContainer
@@ -334,7 +339,7 @@ public partial class Main : Control
     private void ClearBackgroundImage()
     {
         _backgroundImageSourcePath = string.Empty;
-        _galaxy.BackgroundImageFile = string.Empty;
+        _theme.BoardImage = string.Empty;
         _galaxyCanvas.BackgroundTexture = null;
         _galaxyCanvas.QueueRedraw();
         MarkDirty();
@@ -344,7 +349,7 @@ public partial class Main : Control
     {
         _backgroundImageSourcePath = string.Empty;
         _galaxyCanvas.BackgroundTexture = null;
-        if (string.IsNullOrWhiteSpace(_galaxy.BackgroundImageFile))
+        if (string.IsNullOrWhiteSpace(_theme.BoardImage))
         {
             return true;
         }
@@ -360,7 +365,7 @@ public partial class Main : Control
             return false;
         }
 
-        var imagePath = Path.GetFullPath(Path.Combine(scenarioDirectory, _galaxy.BackgroundImageFile));
+        var imagePath = Path.GetFullPath(Path.Combine(scenarioDirectory, _theme.BoardImage));
         _backgroundImageSourcePath = imagePath;
         var image = Image.LoadFromFile(imagePath);
         if (image.IsEmpty())
@@ -1954,11 +1959,11 @@ public partial class Main : Control
                 VariantsFile = $"{Path.GetFileNameWithoutExtension(path)}.variants.json"
             };
             _variantDirty = false;
-            if (!string.IsNullOrWhiteSpace(_galaxy.BackgroundImageFile))
+            if (!string.IsNullOrWhiteSpace(_theme.BoardImage))
             {
                 _backgroundImageSourcePath = Path.Combine(
                     Path.GetDirectoryName(Path.GetFullPath(path))!,
-                    _galaxy.BackgroundImageFile);
+                    _theme.BoardImage);
             }
             _isDirty = false;
             UpdateScenarioTitle();
@@ -1975,6 +1980,34 @@ public partial class Main : Control
         catch (ArgumentException exception)
         {
             SetStatus($"Could not save scenario: {exception.Message}");
+        }
+    }
+
+    private void ReturnToMainMenu()
+    {
+        if (!_isDirty && !_variantDirty)
+        {
+            OpenMainMenu();
+            return;
+        }
+
+        var confirmation = new ConfirmationDialog
+        {
+            Title = "Unsaved Changes",
+            DialogText = "Discard unsaved scenario or variant changes and return to the main menu?"
+        };
+        confirmation.Confirmed += OpenMainMenu;
+        confirmation.Canceled += confirmation.QueueFree;
+        AddChild(confirmation);
+        confirmation.PopupCentered();
+    }
+
+    private void OpenMainMenu()
+    {
+        var error = GetTree().ChangeSceneToFile("res://Scenes/FrontEnd/MainMenu.tscn");
+        if (error != Error.Ok)
+        {
+            SetStatus($"Could not open the main menu: {error}.");
         }
     }
 

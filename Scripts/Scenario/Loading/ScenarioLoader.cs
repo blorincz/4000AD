@@ -19,14 +19,21 @@ public sealed class ScenarioLoader
         var scenario = ReadJson<ScenarioDefinition>(scenarioFilePath);
         var separatorIndex = Math.Max(scenarioFilePath.LastIndexOf('/'), scenarioFilePath.LastIndexOf('\\'));
         var directory = separatorIndex < 0 ? string.Empty : scenarioFilePath[..(separatorIndex + 1)];
+        var galaxyFile = directory + scenario.GalaxyFile;
+        var galaxy = ReadJson<GalaxyDefinition>(galaxyFile);
+        var theme = ReadJson<ThemeDefinition>(directory + scenario.ThemeFile);
+        if (string.IsNullOrWhiteSpace(theme.BoardImage))
+        {
+            theme.BoardImage = ReadJson<LegacyGalaxyImageReference>(galaxyFile).BackgroundImageFile;
+        }
 
         var data = new ScenarioData
         {
             Scenario = scenario,
-            Galaxy = ReadJson<GalaxyDefinition>(directory + scenario.GalaxyFile),
+            Galaxy = galaxy,
             Players = ReadJson<PlayersDefinition>(directory + scenario.PlayersFile),
             Rules = ReadJson<RulesDefinition>(directory + scenario.RulesFile),
-            Theme = ReadJson<ThemeDefinition>(directory + scenario.ThemeFile),
+            Theme = theme,
             Variants = string.IsNullOrWhiteSpace(scenario.VariantsFile)
                 ? new VariantCatalogDefinition()
                 : ReadJson<VariantCatalogDefinition>(directory + scenario.VariantsFile)
@@ -40,6 +47,11 @@ public sealed class ScenarioLoader
         }
 
         return data;
+    }
+
+    private sealed class LegacyGalaxyImageReference
+    {
+        public string BackgroundImageFile { get; set; } = string.Empty;
     }
 
     private static T ReadJson<T>(string resourcePath) where T : class

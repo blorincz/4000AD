@@ -7,7 +7,6 @@ public sealed class GalaxyDefinition
     public int Rows { get; set; } = 1;
     public int Columns { get; set; } = 1;
     public string BackgroundColor { get; set; } = "#191970";
-    public string BackgroundImageFile { get; set; } = string.Empty;
     public int SmallStarFontSizePercent { get; set; } = 20;
     public int MediumStarFontSizePercent { get; set; } = 20;
     public int LargeStarFontSizePercent { get; set; } = 20;

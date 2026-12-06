@@ -119,6 +119,21 @@ internal static class GameCli
         while (session.IsRunning)
         {
             var state = session.State;
+            if (state.PhaseId == "surrender-placement")
+            {
+                var previousEventCount = state.Events.Count;
+                var actingSeatNumber = state.CurrentSeatNumber ?? 1;
+                if (!RunSurrenderPlacement(session))
+                {
+                    return 0;
+                }
+
+                PrintEventsSince(state, previousEventCount);
+                PrintPlayerSummaries(session, state, actingSeatNumber, previousEventCount);
+                PrintState(state);
+                continue;
+            }
+
             Console.WriteLine();
             Console.WriteLine(session.CurrentTurnLabel);
             var departures = session.GetAvailableDepartures();
@@ -201,8 +216,50 @@ internal static class GameCli
             Console.WriteLine("Movement is stalled until another game rule or action is implemented.");
             PrintState(session.State);
         }
+        else if (session.State.PhaseId == "completed")
+        {
+            Console.WriteLine(session.State.ResultMessage);
+            PrintState(session.State);
+        }
 
         return 0;
+    }
+
+    private static bool RunSurrenderPlacement(GameSession session)
+    {
+        var journey = session.GetPendingSurrenderJourneys().FirstOrDefault();
+        if (journey == null)
+        {
+            Console.Error.WriteLine("Elimination surrender placement has no pending warp journeys.");
+            return false;
+        }
+
+        var destinations = session.GetSurrenderDestinations();
+        Console.WriteLine(
+            $"{journey.ShipCount} ships from {journey.JourneyId} must be placed at a star of your choice.");
+        for (var index = 0; index < destinations.Count; index++)
+        {
+            Console.WriteLine($"{index + 1}. {destinations[index].StarName}");
+        }
+
+        var choice = ReadNumberedChoice("Surrender destination", destinations.Count);
+        if (choice is null || choice == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            session.PlaceSurrenderedJourney(
+                journey.JourneyId,
+                destinations[choice.Value - 1].StarId);
+            return true;
+        }
+        catch (GameActionException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return false;
+        }
     }
 
     private static bool RunRedirect(GameSession session, string journeyId)

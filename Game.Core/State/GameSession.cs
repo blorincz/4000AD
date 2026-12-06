@@ -14,6 +14,8 @@ public sealed record DestinationOption(string StarId, string StarName, int Trave
 
 public sealed record BlockedArrivalOption(string JourneyId, string DestinationStarName);
 
+public sealed record SurrenderPlacementOption(string JourneyId, string DestinationStarName, int ShipCount);
+
 public sealed class GameSession
 {
     private const int WarpSlotsPerForce = 2;
@@ -29,7 +31,7 @@ public sealed class GameSession
     }
 
     public GameState State => _state;
-    public bool IsRunning => _state.PhaseId == "movement";
+    public bool IsRunning => _state.PhaseId is "movement" or "surrender-placement";
 
     public string CurrentTurnLabel
     {
@@ -107,6 +109,76 @@ public sealed class GameSession
                 journey.Id,
                 FindStar(journey.DestinationStarId).Name))
             .ToList();
+    }
+
+    public IReadOnlyList<SurrenderPlacementOption> GetPendingSurrenderJourneys()
+    {
+        if (_state.PhaseId != "surrender-placement")
+        {
+            return [];
+        }
+
+        return _state.WarpJourneys
+            .Where(journey => journey.OwnerForceId == _state.PendingEliminationForceId)
+            .Select(journey => new SurrenderPlacementOption(
+                journey.Id,
+                FindStar(journey.DestinationStarId).Name,
+                journey.ShipStacks.Sum(stack => stack.ShipCount)))
+            .ToList();
+    }
+
+    public IReadOnlyList<DestinationOption> GetSurrenderDestinations()
+    {
+        if (_state.PhaseId != "surrender-placement")
+        {
+            return [];
+        }
+
+        return _state.Stars
+            .OrderBy(star => star.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(star => new DestinationOption(star.Id, star.Name, 0))
+            .ToList();
+    }
+
+    public void PlaceSurrenderedJourney(string journeyId, string destinationStarId)
+    {
+        if (_state.PhaseId != "surrender-placement")
+        {
+            throw new GameActionException("There is no eliminated fleet awaiting surrender placement.");
+        }
+
+        var journey = _state.WarpJourneys.Find(candidate =>
+            candidate.Id == journeyId
+            && candidate.OwnerForceId == _state.PendingEliminationForceId)
+            ?? throw new GameActionException("That warp is not awaiting surrender placement.");
+        var destination = _state.Stars.Find(star => star.Id == destinationStarId)
+            ?? throw new GameActionException($"Unknown star '{destinationStarId}'.");
+
+        foreach (var stack in journey.ShipStacks)
+        {
+            AddShips(destination, stack.ForceId, stack.ShipCount);
+        }
+
+        _state.WarpJourneys.Remove(journey);
+        ClaimSurrenderedShips(destination, FindActiveOccupant(destination)?.ForceId ?? string.Empty);
+        RecordEvent(
+            "eliminated-fleet-surrendered",
+            $"{journey.Id}'s ships are surrendered at {destination.Name}.",
+            journey.OwnerForceId);
+
+        if (_state.WarpJourneys.Any(candidate =>
+                candidate.OwnerForceId == _state.PendingEliminationForceId))
+        {
+            return;
+        }
+
+        _state.PendingEliminationForceId = string.Empty;
+        _state.PhaseId = "movement";
+        CompleteElimination();
+        if (IsRunning)
+        {
+            AdvanceToNextDecision();
+        }
     }
 
     public IReadOnlyList<DestinationOption> GetBlockedArrivalAlternatives(string journeyId)
@@ -262,6 +334,7 @@ public sealed class GameSession
         };
         _state.WarpJourneys.Add(journey);
         currentForce.HasDepartedThisTurn = true;
+        UpdateVictoryConditions();
         RecordEvent(
             "departed",
             $"{currentForce.Name} departs {origin.Name} with {shipCount} ships for {destination.StarName}; " +
@@ -300,19 +373,29 @@ public sealed class GameSession
             {
                 _state.CurrentForceIndex = nextForceIndex;
                 _state.CurrentForceId = seat.ForceIds[nextForceIndex];
-                BeginForceTurn(FindForce(_state.CurrentForceId));
+                var force = FindForce(_state.CurrentForceId);
+                if (force.IsEliminated)
+                {
+                    continue;
+                }
+
+                BeginForceTurn(force);
                 if (GetAvailableDepartures().Count > 0 || GetCombatBlockedArrivals().Count > 0)
                 {
                     return;
                 }
 
-                var force = FindForce(_state.CurrentForceId);
                 force.HasDepartedThisTurn = true;
                 RecordEvent(
                     "no-departure-available",
                     $"{force.Name} has no legal departure; its movement step is complete.",
                     force.Id);
                 continue;
+            }
+
+            if (CheckEliminationForSeat(seatNumber, _state.TurnNumber))
+            {
+                return;
             }
 
             var isEndOfRound = seatNumber == _state.Seats.Count;
@@ -440,10 +523,13 @@ public sealed class GameSession
         var destination = FindStar(destinationStarId);
         var attackingForce = FindForce(arrivals[0].OwnerForceId);
         var attackingShipCount = arrivals.Sum(journey => journey.ShipStacks.Sum(stack => stack.ShipCount));
-        var hadShipsBeforeArrival = destination.ShipStacks.Any(stack => stack.ShipCount > 0);
+        var existingOccupant = FindActiveOccupant(destination);
+        var hadShipsBeforeArrival = existingOccupant != null;
+        ClaimSurrenderedShips(destination, existingOccupant?.ForceId ?? attackingForce.Id);
         var defendingStacks = destination.ShipStacks
             .Where(stack =>
                 stack.ShipCount > 0
+                && !FindForce(stack.ForceId).IsEliminated
                 && !AreAllied(FindForce(stack.ForceId), attackingForce))
             .ToList();
         var defendingShipCount = defendingStacks.Sum(stack => stack.ShipCount);
@@ -533,12 +619,14 @@ public sealed class GameSession
             $"{arrivals.Sum(journey => journey.ShipStacks.Sum(stack => stack.ShipCount))} ships arrive at " +
             $"{destination.Name}.",
             attackingForce.Id);
+        UpdateVictoryConditions();
     }
 
     private IReadOnlyList<DepartureOption> GetDeparturesForForce(string forceId, bool respectTurnLimit)
     {
         var force = FindForce(forceId);
         if (!force.IsActive
+            || force.IsEliminated
             || (respectTurnLimit && (force.HasDepartedThisTurn || force.HasWonBattleThisTurn))
             || GetAvailableWarpNumber(forceId) is not int warpNumber)
         {
@@ -613,6 +701,7 @@ public sealed class GameSession
     {
         return star.ShipStacks.Any(stack =>
             stack.ShipCount > 0
+            && !FindForce(stack.ForceId).IsEliminated
             && !AreAllied(FindForce(stack.ForceId), force));
     }
 
@@ -672,6 +761,241 @@ public sealed class GameSession
         else
         {
             star.ControllerForceId = star.HomeForceId;
+        }
+    }
+
+    private void UpdateVictoryConditions()
+    {
+        if (IsAllianceGame())
+        {
+            CheckAllianceVictory();
+            return;
+        }
+
+        RefreshHomeStarLosses();
+    }
+
+    private bool IsAllianceGame()
+    {
+        return _state.Forces
+            .Where(force => force.IsActive && !force.IsEliminated)
+            .Select(force => force.TeamId)
+            .Where(teamId => !string.IsNullOrWhiteSpace(teamId))
+            .Distinct(StringComparer.Ordinal)
+            .Skip(1)
+            .Any();
+    }
+
+    private void CheckAllianceVictory()
+    {
+        var activeForces = _state.Forces
+            .Where(force => force.IsActive && !force.IsEliminated)
+            .ToList();
+        var teams = activeForces
+            .Select(force => force.TeamId)
+            .Where(teamId => !string.IsNullOrWhiteSpace(teamId))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var teamId in teams)
+        {
+            var enemyHomeStars = activeForces
+                .Where(force => !string.Equals(force.TeamId, teamId, StringComparison.Ordinal))
+                .Select(force => force.HomeStarId)
+                .Where(starId => !string.IsNullOrWhiteSpace(starId))
+                .Select(FindStar)
+                .ToList();
+            if (enemyHomeStars.Count == 0
+                || enemyHomeStars.Any(star =>
+                    string.IsNullOrWhiteSpace(star.ControllerForceId)
+                    || !string.Equals(
+                        FindForce(star.ControllerForceId).TeamId,
+                        teamId,
+                        StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            SetWinner(teamId, teamId, $"The {teamId} alliance captures every enemy Home Star.");
+            return;
+        }
+    }
+
+    private void RefreshHomeStarLosses()
+    {
+        foreach (var force in _state.Forces.Where(force => force.IsActive && !force.IsEliminated))
+        {
+            if (string.IsNullOrWhiteSpace(force.HomeStarId))
+            {
+                continue;
+            }
+
+            var homeStar = FindStar(force.HomeStarId);
+            var isLost = !string.IsNullOrWhiteSpace(homeStar.ControllerForceId)
+                && !AreAllied(FindForce(homeStar.ControllerForceId), force);
+            if (!isLost)
+            {
+                if (force.EliminationDueTurnNumber.HasValue)
+                {
+                    RecordEvent(
+                        "home-star-regained",
+                        $"{force.Name} regains {homeStar.Name} and avoids elimination.",
+                        force.Id);
+                    force.EliminationDueTurnNumber = null;
+                    force.CapturedHomeStarByForceId = string.Empty;
+                }
+
+                continue;
+            }
+
+            if (force.EliminationDueTurnNumber.HasValue)
+            {
+                force.CapturedHomeStarByForceId = homeStar.ControllerForceId;
+                continue;
+            }
+
+            var currentSeatNumber = _state.CurrentSeatNumber
+                ?? throw new InvalidOperationException("Home Star capture occurred without an active seat.");
+            var dueTurn = force.SeatNumber <= currentSeatNumber
+                ? _state.TurnNumber + 1
+                : _state.TurnNumber;
+            force.EliminationDueTurnNumber = dueTurn;
+            force.CapturedHomeStarByForceId = homeStar.ControllerForceId;
+            RecordEvent(
+                "home-star-lost",
+                $"{force.Name} has until its next turn (Turn {dueTurn}) to regain {homeStar.Name}.",
+                force.Id);
+        }
+    }
+
+    private bool CheckEliminationForSeat(int seatNumber, int turnNumber)
+    {
+        if (IsAllianceGame())
+        {
+            return false;
+        }
+
+        var dueForces = _state.Forces
+            .Where(force =>
+                force.IsActive
+                && !force.IsEliminated
+                && force.SeatNumber == seatNumber
+                && force.EliminationDueTurnNumber == turnNumber)
+            .ToList();
+        foreach (var force in dueForces)
+        {
+            var homeStar = FindStar(force.HomeStarId);
+            if (string.IsNullOrWhiteSpace(homeStar.ControllerForceId)
+                || AreAllied(FindForce(homeStar.ControllerForceId), force))
+            {
+                force.EliminationDueTurnNumber = null;
+                force.CapturedHomeStarByForceId = string.Empty;
+                continue;
+            }
+
+            if (EliminateForce(force))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool EliminateForce(GameForceState force)
+    {
+        force.IsEliminated = true;
+        force.EliminationDueTurnNumber = null;
+        RecordEvent(
+            "force-eliminated",
+            $"{force.Name} is eliminated after failing to regain its Home Star.",
+            force.Id);
+
+        foreach (var star in _state.Stars)
+        {
+            var occupant = FindActiveOccupant(star);
+            if (occupant != null)
+            {
+                ClaimSurrenderedShips(star, occupant.ForceId);
+            }
+        }
+
+        if (_state.WarpJourneys.Any(journey => journey.OwnerForceId == force.Id))
+        {
+            _state.PendingEliminationForceId = force.Id;
+            _state.PhaseId = "surrender-placement";
+            RecordEvent(
+                "surrender-placement-started",
+                $"{force.Name} must place its in-flight fleets at stars of its choice before surrender.",
+                force.Id);
+            return true;
+        }
+
+        CompleteElimination();
+        return _state.PhaseId != "movement";
+    }
+
+    private void CompleteElimination()
+    {
+        var survivors = _state.Forces
+            .Where(candidate => candidate.IsActive && !candidate.IsEliminated)
+            .ToList();
+        if (survivors.Count == 1)
+        {
+            var winner = survivors[0];
+            var winnerName = _state.Seats.Find(seat => seat.SeatNumber == winner.SeatNumber)?.PlayerName
+                ?? winner.Name;
+            SetWinner(winner.Id, winnerName, $"{winnerName} wins by remaining after all other players are eliminated.");
+        }
+    }
+
+    private void SetWinner(string winnerId, string winnerName, string message)
+    {
+        if (_state.PhaseId == "completed")
+        {
+            return;
+        }
+
+        _state.WinnerId = winnerId;
+        _state.WinnerName = winnerName;
+        _state.ResultMessage = message;
+        _state.PhaseId = "completed";
+        RecordEvent("game-won", message);
+    }
+
+    private ShipStackState? FindActiveOccupant(GameStarState star)
+    {
+        return star.ShipStacks.Find(stack =>
+            stack.ShipCount > 0 && !FindForce(stack.ForceId).IsEliminated);
+    }
+
+    private void ClaimSurrenderedShips(GameStarState star, string recipientForceId)
+    {
+        if (string.IsNullOrWhiteSpace(recipientForceId))
+        {
+            return;
+        }
+
+        var surrenderedStacks = star.ShipStacks
+            .Where(stack => FindForce(stack.ForceId).IsEliminated)
+            .ToList();
+        foreach (var surrenderedStack in surrenderedStacks)
+        {
+            star.ShipStacks.Remove(surrenderedStack);
+            AddShips(star, recipientForceId, surrenderedStack.ShipCount);
+        }
+    }
+
+    private static void AddShips(GameStarState star, string forceId, int shipCount)
+    {
+        var stack = star.ShipStacks.Find(candidate => candidate.ForceId == forceId);
+        if (stack == null)
+        {
+            star.ShipStacks.Add(new ShipStackState { ForceId = forceId, ShipCount = shipCount });
+        }
+        else
+        {
+            stack.ShipCount += shipCount;
         }
     }
 

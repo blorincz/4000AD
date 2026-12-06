@@ -32,7 +32,26 @@
           "startingShips": 15
         }
       ],
-      "seatForceAssignments": []
+      "seatForceAssignments": [
+        {
+          "playerCount": 3,
+          "seatNumber": 1,
+          "forceId": "force-light-red",
+          "teamId": ""
+        },
+        {
+          "playerCount": 3,
+          "seatNumber": 2,
+          "forceId": "force-red",
+          "teamId": ""
+        },
+        {
+          "playerCount": 3,
+          "seatNumber": 3,
+          "forceId": "force-light-green",
+          "teamId": ""
+        }
+      ]
     },
     {
       "id": "variant-2",
@@ -66,7 +85,32 @@
           "startingShips": 15
         }
       ],
-      "seatForceAssignments": []
+      "seatForceAssignments": [
+        {
+          "playerCount": 4,
+          "seatNumber": 1,
+          "forceId": "force-light-red",
+          "teamId": ""
+        },
+        {
+          "playerCount": 4,
+          "seatNumber": 2,
+          "forceId": "force-red",
+          "teamId": ""
+        },
+        {
+          "playerCount": 4,
+          "seatNumber": 3,
+          "forceId": "force-light-green",
+          "teamId": ""
+        },
+        {
+          "playerCount": 4,
+          "seatNumber": 4,
+          "forceId": "force-green",
+          "teamId": ""
+        }
+      ]
     },
     {
       "id": "variant-3",
@@ -137,25 +181,25 @@
         {
           "forceId": "force-light-red",
           "isActive": true,
-          "homeStarId": "",
+          "homeStarId": "star-3",
           "startingShips": 15
         },
         {
           "forceId": "force-red",
           "isActive": true,
-          "homeStarId": "",
+          "homeStarId": "star-12",
           "startingShips": 15
         },
         {
           "forceId": "force-light-green",
           "isActive": true,
-          "homeStarId": "",
+          "homeStarId": "star-39",
           "startingShips": 15
         },
         {
           "forceId": "force-green",
           "isActive": true,
-          "homeStarId": "",
+          "homeStarId": "star-47",
           "startingShips": 15
         }
       ],

@@ -13,6 +13,10 @@ public sealed class GameState
     public int CurrentForceIndex { get; set; } = -1;
     public string CurrentForceId { get; set; } = string.Empty;
     public int NextWarpJourneyNumber { get; set; } = 1;
+    public string PendingEliminationForceId { get; set; } = string.Empty;
+    public string WinnerId { get; set; } = string.Empty;
+    public string WinnerName { get; set; } = string.Empty;
+    public string ResultMessage { get; set; } = string.Empty;
     public List<GameSeatState> Seats { get; init; } = [];
     public List<GameForceState> Forces { get; init; } = [];
     public List<GameStarState> Stars { get; init; } = [];
@@ -43,6 +47,9 @@ public sealed class GameForceState
     public int StartingShips { get; init; }
     public bool HasDepartedThisTurn { get; set; }
     public bool HasWonBattleThisTurn { get; set; }
+    public bool IsEliminated { get; set; }
+    public int? EliminationDueTurnNumber { get; set; }
+    public string CapturedHomeStarByForceId { get; set; } = string.Empty;
     public int ResourceBalance { get; set; }
 }
 

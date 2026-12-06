@@ -12,6 +12,8 @@ public sealed record DepartureOption(
 
 public sealed record DestinationOption(string StarId, string StarName, int TravelTimeTurns);
 
+public sealed record BlockedArrivalOption(string JourneyId, string DestinationStarName);
+
 public sealed class GameSession
 {
     private const int WarpSlotsPerForce = 2;
@@ -87,7 +89,116 @@ public sealed class GameSession
             return [];
         }
 
-        return GetDestinationsForForce(_state.CurrentForceId, originStarId);
+        return GetDestinationsForForce(originStarId);
+    }
+
+    public IReadOnlyList<BlockedArrivalOption> GetCombatBlockedArrivals()
+    {
+        if (!IsRunning || string.IsNullOrWhiteSpace(_state.CurrentForceId))
+        {
+            return [];
+        }
+
+        return _state.WarpJourneys
+            .Where(journey =>
+                journey.OwnerForceId == _state.CurrentForceId
+                && journey.IsArrivalBlockedByCombat)
+            .Select(journey => new BlockedArrivalOption(
+                journey.Id,
+                FindStar(journey.DestinationStarId).Name))
+            .ToList();
+    }
+
+    public IReadOnlyList<DestinationOption> GetBlockedArrivalAlternatives(string journeyId)
+    {
+        var journey = FindBlockedJourneyForCurrentForce(journeyId);
+        var currentDestination = _scenario.Galaxy.Stars.Find(star => star.Id == journey.DestinationStarId)
+            ?? throw new InvalidOperationException(
+                $"Scenario has no star '{journey.DestinationStarId}' for blocked journey '{journey.Id}'.");
+
+        return _scenario.Galaxy.Stars
+            .Where(star =>
+                star.Id != currentDestination.Id
+                && star.SectorId == currentDestination.SectorId)
+            .OrderBy(star => star.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(star => new DestinationOption(star.Id, star.Name, journey.TravelTimeTurns))
+            .ToList();
+    }
+
+    public void RedirectBlockedArrival(string journeyId, string alternateStarId)
+    {
+        EnsureRunning();
+        var journey = FindBlockedJourneyForCurrentForce(journeyId);
+        var alternate = GetBlockedArrivalAlternatives(journeyId)
+            .FirstOrDefault(candidate => candidate.StarId == alternateStarId);
+        if (alternate == null)
+        {
+            throw new GameActionException(
+                "A blocked arrival can only be redirected to another star in the same sector.");
+        }
+
+        var previousDestinationName = FindStar(journey.DestinationStarId).Name;
+        journey.DestinationStarId = alternate.StarId;
+        journey.IsArrivalBlockedByCombat = false;
+        RecordEvent(
+            "arrival-redirected",
+            $"{journey.Id} redirects from the tie at {previousDestinationName} to {alternate.StarName}.",
+            journey.OwnerForceId);
+        ResolveArrivals(journey.DestinationStarId, [journey]);
+        if (FindForce(journey.OwnerForceId).HasDepartedThisTurn)
+        {
+            AdvanceToNextDecision();
+        }
+    }
+
+    public string GetPlayerSummary(int seatNumber, int previousEventCount)
+    {
+        var seat = FindSeat(seatNumber);
+        var relevantEvents = _state.Events
+            .Skip(previousEventCount)
+            .Where(gameEvent => gameEvent.SeatNumber == seatNumber)
+            .ToList();
+        var lastMove = relevantEvents.LastOrDefault(gameEvent =>
+            gameEvent.Type is "departed"
+                or "travel"
+                or "arrived"
+                or "combat-attacker-wins"
+                or "combat-tie"
+                or "combat-attacker-destroyed"
+                or "journey-lost");
+        lastMove ??= relevantEvents.LastOrDefault(gameEvent => gameEvent.Type == "force-turn-finished");
+        var lines = new List<string>
+        {
+            $"Player summary — Seat {seat.SeatNumber}, {seat.PlayerName}",
+            $"Last move: {lastMove?.Message ?? "No move made."}"
+        };
+
+        foreach (var forceId in seat.ForceIds)
+        {
+            var force = FindForce(forceId);
+            var locations = new List<string>();
+            foreach (var star in _state.Stars)
+            {
+                var stack = star.ShipStacks.Find(candidate =>
+                    candidate.ForceId == force.Id && candidate.ShipCount > 0);
+                if (stack != null)
+                {
+                    locations.Add($"{star.Name} ({stack.ShipCount} ships)");
+                }
+            }
+
+            foreach (var journey in _state.WarpJourneys.Where(candidate => candidate.OwnerForceId == force.Id))
+            {
+                var ships = journey.ShipStacks.Sum(stack => stack.ShipCount);
+                locations.Add(
+                    $"hyperspace {journey.HyperspaceLevel}/{journey.TravelTimeTurns} to " +
+                    $"{FindStar(journey.DestinationStarId).Name} ({ships} ships)");
+            }
+
+            lines.Add($"{force.Name}: {(locations.Count == 0 ? "no ships on the board" : string.Join(", ", locations))}");
+        }
+
+        return string.Join(Environment.NewLine, lines);
     }
 
     public void Depart(DepartureOption departure, string destinationStarId, int shipCount)
@@ -139,6 +250,7 @@ public sealed class GameSession
             DestinationStarId = destination.StarId,
             TravelTimeTurns = destination.TravelTimeTurns,
             HyperspaceLevel = 1,
+            LastAdvancedTurnNumber = _state.TurnNumber,
             ShipStacks =
             [
                 new ShipStackState
@@ -158,10 +270,13 @@ public sealed class GameSession
 
         if (journey.TravelTimeTurns == 1)
         {
-            TryArrive(journey);
+            ResolveArrivals(journey.DestinationStarId, [journey]);
         }
 
-        AdvanceToNextDecision();
+        if (GetCombatBlockedArrivals().Count == 0)
+        {
+            AdvanceToNextDecision();
+        }
     }
 
     public void FinishCurrentForceTurn()
@@ -186,7 +301,7 @@ public sealed class GameSession
                 _state.CurrentForceIndex = nextForceIndex;
                 _state.CurrentForceId = seat.ForceIds[nextForceIndex];
                 BeginForceTurn(FindForce(_state.CurrentForceId));
-                if (GetAvailableDepartures().Count > 0)
+                if (GetAvailableDepartures().Count > 0 || GetCombatBlockedArrivals().Count > 0)
                 {
                     return;
                 }
@@ -216,6 +331,12 @@ public sealed class GameSession
                 }
 
                 _state.TurnNumber++;
+                foreach (var force in _state.Forces)
+                {
+                    force.HasDepartedThisTurn = false;
+                    force.HasWonBattleThisTurn = false;
+                }
+
                 _state.CurrentSeatNumber = 1;
                 _state.CurrentForceIndex = -1;
                 _state.CurrentForceId = string.Empty;
@@ -240,32 +361,42 @@ public sealed class GameSession
     {
         force.HasDepartedThisTurn = false;
         RecordEvent("force-turn-started", $"{force.Name} begins its movement step.", force.Id);
-        AdvanceWarpJourneys(force.Id);
+        var alliedForceIds = _state.Forces
+            .Where(candidate => candidate.IsActive && AreAllied(force, candidate))
+            .Select(candidate => candidate.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        AdvanceWarpJourneys(alliedForceIds);
     }
 
-    private void AdvanceWarpJourneys(string forceId)
+    private void AdvanceWarpJourneys(HashSet<string> alliedForceIds)
     {
         var journeys = _state.WarpJourneys
-            .Where(journey => journey.OwnerForceId == forceId)
+            .Where(journey =>
+                alliedForceIds.Contains(journey.OwnerForceId)
+                && journey.LastAdvancedTurnNumber < _state.TurnNumber)
             .OrderByDescending(journey => journey.HyperspaceLevel)
             .ThenBy(journey => journey.WarpNumber)
             .ToList();
+        var arrivals = new List<WarpJourneyState>();
 
         foreach (var journey in journeys)
         {
+            journey.LastAdvancedTurnNumber = _state.TurnNumber;
             if (journey.IsArrivalBlockedByCombat)
             {
-                if (HasOpposingShips(FindStar(journey.DestinationStarId), FindForce(forceId)))
+                if (HasOpposingShips(
+                        FindStar(journey.DestinationStarId),
+                        FindForce(journey.OwnerForceId)))
                 {
                     RecordEvent(
                         "arrival-waiting",
                         $"{journey.Id} is waiting at hyperspace level {journey.HyperspaceLevel}; " +
                         "opposing ships now occupy its destination.",
-                        forceId);
+                        journey.OwnerForceId);
                     continue;
                 }
 
-                TryArrive(journey);
+                arrivals.Add(journey);
                 continue;
             }
 
@@ -276,73 +407,139 @@ public sealed class GameSession
                 RecordEvent(
                     "journey-lost",
                     $"{journey.Id} passed hyperspace level {MaximumHyperspaceLevel}; its ships are lost.",
-                    forceId);
+                    journey.OwnerForceId);
                 continue;
             }
 
             RecordEvent(
                 "travel",
                 $"{journey.Id} advances to hyperspace level {journey.HyperspaceLevel} of {journey.TravelTimeTurns}.",
-                forceId);
+                journey.OwnerForceId);
             if (journey.HyperspaceLevel >= journey.TravelTimeTurns)
             {
-                TryArrive(journey);
+                arrivals.Add(journey);
             }
+        }
+
+        foreach (var arrivalsAtStar in arrivals.GroupBy(journey => journey.DestinationStarId))
+        {
+            var group = arrivalsAtStar.ToList();
+            var attackingForce = FindForce(group[0].OwnerForceId);
+            group.AddRange(_state.WarpJourneys.Where(journey =>
+                journey.IsArrivalBlockedByCombat
+                && journey.DestinationStarId == arrivalsAtStar.Key
+                && alliedForceIds.Contains(journey.OwnerForceId)
+                && AreAllied(FindForce(journey.OwnerForceId), attackingForce)
+                && !group.Contains(journey)));
+            ResolveArrivals(arrivalsAtStar.Key, group);
         }
     }
 
-    private void TryArrive(WarpJourneyState journey)
+    private void ResolveArrivals(string destinationStarId, IReadOnlyList<WarpJourneyState> arrivals)
     {
-        var destination = FindStar(journey.DestinationStarId);
-        var ownerForce = FindForce(journey.OwnerForceId);
-        if (HasOpposingShips(destination, ownerForce))
+        var destination = FindStar(destinationStarId);
+        var attackingForce = FindForce(arrivals[0].OwnerForceId);
+        var attackingShipCount = arrivals.Sum(journey => journey.ShipStacks.Sum(stack => stack.ShipCount));
+        var hadShipsBeforeArrival = destination.ShipStacks.Any(stack => stack.ShipCount > 0);
+        var defendingStacks = destination.ShipStacks
+            .Where(stack =>
+                stack.ShipCount > 0
+                && !AreAllied(FindForce(stack.ForceId), attackingForce))
+            .ToList();
+        var defendingShipCount = defendingStacks.Sum(stack => stack.ShipCount);
+
+        if (defendingShipCount > 0 && attackingShipCount == defendingShipCount)
         {
-            journey.IsArrivalBlockedByCombat = true;
+            foreach (var journey in arrivals)
+            {
+                journey.IsArrivalBlockedByCombat = true;
+            }
+
             RecordEvent(
-                "arrival-blocked",
-                $"{journey.Id} cannot arrive at {destination.Name} because opposing ships occupy it; " +
-                "combat is not implemented.",
-                ownerForce.Id);
+                "combat-tie",
+                $"{attackingShipCount} attacking ships cannot arrive at {destination.Name}; " +
+                $"they are tied with {defendingShipCount} defending ships.",
+                attackingForce.Id);
             return;
         }
 
-        foreach (var arrivingStack in journey.ShipStacks)
+        if (defendingShipCount > attackingShipCount)
         {
-            var existingStack = destination.ShipStacks.Find(stack => stack.ForceId == arrivingStack.ForceId);
-            if (existingStack == null)
+            foreach (var journey in arrivals)
             {
-                destination.ShipStacks.Add(new ShipStackState
+                _state.WarpJourneys.Remove(journey);
+            }
+
+            RecordEvent(
+                "combat-attacker-destroyed",
+                $"{defendingShipCount} defending ships destroy the {attackingShipCount} arriving ships at " +
+                $"{destination.Name}.",
+                attackingForce.Id);
+            return;
+        }
+
+        if (defendingShipCount > 0)
+        {
+            foreach (var defendingStack in defendingStacks)
+            {
+                destination.ShipStacks.Remove(defendingStack);
+            }
+
+            foreach (var journey in arrivals)
+            {
+                FindForce(journey.OwnerForceId).HasDepartedThisTurn = true;
+                FindForce(journey.OwnerForceId).HasWonBattleThisTurn = true;
+            }
+
+            RecordEvent(
+                "combat-attacker-wins",
+                $"{attackingShipCount} arriving ships destroy {defendingShipCount} defending ships at " +
+                $"{destination.Name}.",
+                attackingForce.Id);
+        }
+
+        foreach (var journey in arrivals)
+        {
+            foreach (var arrivingStack in journey.ShipStacks)
+            {
+                var existingStack = destination.ShipStacks.Find(stack => stack.ForceId == arrivingStack.ForceId);
+                if (existingStack == null)
                 {
-                    ForceId = arrivingStack.ForceId,
-                    ShipCount = arrivingStack.ShipCount
-                });
+                    destination.ShipStacks.Add(new ShipStackState
+                    {
+                        ForceId = arrivingStack.ForceId,
+                        ShipCount = arrivingStack.ShipCount
+                    });
+                }
+                else
+                {
+                    existingStack.ShipCount += arrivingStack.ShipCount;
+                }
             }
-            else
-            {
-                existingStack.ShipCount += arrivingStack.ShipCount;
-            }
+
+            _state.WarpJourneys.Remove(journey);
         }
 
-        if (destination.ShipStacks.Count == journey.ShipStacks.Count
+        if (defendingShipCount > 0
+            || !hadShipsBeforeArrival
             || string.IsNullOrWhiteSpace(destination.ControllerForceId)
-            || !AreAllied(FindForce(destination.ControllerForceId), ownerForce))
+            || !AreAllied(FindForce(destination.ControllerForceId), attackingForce))
         {
-            destination.ControllerForceId = journey.ShipStacks[0].ForceId;
+            destination.ControllerForceId = arrivals[0].ShipStacks[0].ForceId;
         }
 
-        _state.WarpJourneys.Remove(journey);
         RecordEvent(
             "arrived",
-            $"{journey.Id} arrives at {destination.Name} with " +
-            $"{journey.ShipStacks.Sum(stack => stack.ShipCount)} ships.",
-            ownerForce.Id);
+            $"{arrivals.Sum(journey => journey.ShipStacks.Sum(stack => stack.ShipCount))} ships arrive at " +
+            $"{destination.Name}.",
+            attackingForce.Id);
     }
 
     private IReadOnlyList<DepartureOption> GetDeparturesForForce(string forceId, bool respectTurnLimit)
     {
         var force = FindForce(forceId);
         if (!force.IsActive
-            || (respectTurnLimit && force.HasDepartedThisTurn)
+            || (respectTurnLimit && (force.HasDepartedThisTurn || force.HasWonBattleThisTurn))
             || GetAvailableWarpNumber(forceId) is not int warpNumber)
         {
             return [];
@@ -358,7 +555,7 @@ public sealed class GameSession
 
             var stack = star.ShipStacks.Find(candidate =>
                 candidate.ForceId == forceId && candidate.ShipCount > 0);
-            if (stack == null || GetDestinationsForForce(forceId, star.Id).Count == 0)
+            if (stack == null || GetDestinationsForForce(star.Id).Count == 0)
             {
                 continue;
             }
@@ -374,7 +571,7 @@ public sealed class GameSession
         return departures;
     }
 
-    private IReadOnlyList<DestinationOption> GetDestinationsForForce(string forceId, string originStarId)
+    private IReadOnlyList<DestinationOption> GetDestinationsForForce(string originStarId)
     {
         var origin = _scenario.Galaxy.Stars.Find(star => star.Id == originStarId);
         if (origin == null)
@@ -382,7 +579,6 @@ public sealed class GameSession
             return [];
         }
 
-        var force = FindForce(forceId);
         return _scenario.Galaxy.Stars
             .Where(star => star.Id != originStarId)
             .Select(star => new
@@ -391,8 +587,7 @@ public sealed class GameSession
                 Turns = TravelDistanceCalculator.Calculate(_scenario.Galaxy, origin, star)
             })
             .Where(candidate =>
-                candidate.Turns is > 0 and <= MaximumHyperspaceLevel
-                && !HasOpposingShips(FindStar(candidate.Star.Id), force))
+                candidate.Turns is > 0 and <= MaximumHyperspaceLevel)
             .OrderBy(candidate => candidate.Turns)
             .ThenBy(candidate => candidate.Star.Name, StringComparer.OrdinalIgnoreCase)
             .Select(candidate => new DestinationOption(
@@ -458,7 +653,7 @@ public sealed class GameSession
 
     private bool HasFutureMovement()
     {
-        if (_state.WarpJourneys.Any(journey => !journey.IsArrivalBlockedByCombat))
+        if (_state.WarpJourneys.Count > 0)
         {
             return true;
         }
@@ -504,6 +699,20 @@ public sealed class GameSession
     {
         return _state.Stars.Find(star => star.Id == starId)
             ?? throw new InvalidOperationException($"Game state has no star '{starId}'.");
+    }
+
+    private WarpJourneyState FindBlockedJourneyForCurrentForce(string journeyId)
+    {
+        if (!IsRunning || string.IsNullOrWhiteSpace(_state.CurrentForceId))
+        {
+            throw new GameActionException("There is no active force movement step.");
+        }
+
+        return _state.WarpJourneys.Find(journey =>
+                journey.Id == journeyId
+                && journey.OwnerForceId == _state.CurrentForceId
+                && journey.IsArrivalBlockedByCombat)
+            ?? throw new GameActionException("That warp does not have a blocked arrival for the current force.");
     }
 
     private void RecordEvent(string type, string message, string forceId = "")

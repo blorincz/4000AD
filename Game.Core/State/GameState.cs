@@ -42,6 +42,7 @@ public sealed class GameForceState
     public string HomeStarId { get; init; } = string.Empty;
     public int StartingShips { get; init; }
     public bool HasDepartedThisTurn { get; set; }
+    public bool HasWonBattleThisTurn { get; set; }
     public int ResourceBalance { get; set; }
 }
 
@@ -69,9 +70,10 @@ public sealed class WarpJourneyState
     public string OwnerForceId { get; init; } = string.Empty;
     public int WarpNumber { get; init; }
     public string OriginStarId { get; init; } = string.Empty;
-    public string DestinationStarId { get; init; } = string.Empty;
+    public string DestinationStarId { get; set; } = string.Empty;
     public int TravelTimeTurns { get; init; }
     public int HyperspaceLevel { get; set; }
+    public int LastAdvancedTurnNumber { get; set; }
     public bool IsArrivalBlockedByCombat { get; set; }
     public List<ShipStackState> ShipStacks { get; init; } = [];
 }

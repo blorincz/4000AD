@@ -115,53 +115,83 @@ internal static class GameCli
     private static int RunInteractive(GameSession session)
     {
         Console.WriteLine("Travel and arrival are processed automatically during each force's movement step.");
+        Console.WriteLine("Combat is resolved automatically when fleets arrive at an enemy-occupied star.");
         while (session.IsRunning)
         {
             var state = session.State;
             Console.WriteLine();
             Console.WriteLine(session.CurrentTurnLabel);
             var departures = session.GetAvailableDepartures();
-            var actions = new List<string>();
+            var actions = new List<(string Label, string? RedirectJourneyId)>();
             if (departures.Count > 0)
             {
-                actions.Add("Depart");
+                actions.Add(("Depart", null));
             }
 
-            actions.Add("Inspect state");
-            actions.Add($"Finish {state.CurrentForceId}'s movement");
-            actions.Add("Quit");
+            foreach (var blockedArrival in session.GetCombatBlockedArrivals())
+            {
+                actions.Add((
+                    $"Redirect {blockedArrival.JourneyId} from {blockedArrival.DestinationStarName}",
+                    blockedArrival.JourneyId));
+            }
+
+            actions.Add(("Inspect state", null));
+            actions.Add(($"Finish {state.CurrentForceId}'s movement", null));
+            actions.Add(("Quit", null));
             for (var index = 0; index < actions.Count; index++)
             {
-                Console.WriteLine($"{index + 1}. {actions[index]}");
+                Console.WriteLine($"{index + 1}. {actions[index].Label}");
             }
 
             var actionChoice = ReadNumberedChoice("Action", actions.Count);
-            if (actionChoice is null || actionChoice == 0 || actions[actionChoice.Value - 1] == "Quit")
+            if (actionChoice is null || actionChoice == 0)
             {
                 return 0;
             }
 
             var selectedAction = actions[actionChoice.Value - 1];
-            if (selectedAction == "Inspect state")
+            if (selectedAction.Label == "Quit")
+            {
+                return 0;
+            }
+
+            if (selectedAction.Label == "Inspect state")
             {
                 PrintState(state);
             }
-            else if (selectedAction == "Depart")
+            else if (selectedAction.Label == "Depart")
             {
                 var previousEventCount = state.Events.Count;
+                var actingSeatNumber = state.CurrentSeatNumber!.Value;
                 if (!RunDeparture(session, departures))
                 {
                     continue;
                 }
 
                 PrintEventsSince(state, previousEventCount);
+                PrintPlayerSummaries(session, state, actingSeatNumber, previousEventCount);
+                PrintState(state);
+            }
+            else if (selectedAction.RedirectJourneyId is string journeyId)
+            {
+                var previousEventCount = state.Events.Count;
+                var actingSeatNumber = state.CurrentSeatNumber!.Value;
+                if (!RunRedirect(session, journeyId))
+                {
+                    continue;
+                }
+
+                PrintEventsSince(state, previousEventCount);
+                PrintPlayerSummaries(session, state, actingSeatNumber, previousEventCount);
                 PrintState(state);
             }
             else
             {
                 var previousEventCount = state.Events.Count;
+                var actingSeatNumber = state.CurrentSeatNumber!.Value;
                 session.FinishCurrentForceTurn();
                 PrintEventsSince(state, previousEventCount);
+                PrintPlayerSummaries(session, state, actingSeatNumber, previousEventCount);
                 PrintState(state);
             }
         }
@@ -173,6 +203,39 @@ internal static class GameCli
         }
 
         return 0;
+    }
+
+    private static bool RunRedirect(GameSession session, string journeyId)
+    {
+        var alternatives = session.GetBlockedArrivalAlternatives(journeyId);
+        if (alternatives.Count == 0)
+        {
+            Console.WriteLine("There is no other star in the contested sector.");
+            return false;
+        }
+
+        Console.WriteLine("Choose another star in the same sector:");
+        for (var index = 0; index < alternatives.Count; index++)
+        {
+            Console.WriteLine($"{index + 1}. {alternatives[index].StarName}");
+        }
+
+        var choice = ReadNumberedChoice("Alternate star", alternatives.Count);
+        if (choice is null || choice == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            session.RedirectBlockedArrival(journeyId, alternatives[choice.Value - 1].StarId);
+            return true;
+        }
+        catch (GameActionException exception)
+        {
+            Console.WriteLine(exception.Message);
+            return false;
+        }
     }
 
     private static bool RunDeparture(GameSession session, IReadOnlyList<DepartureOption> departures)
@@ -201,7 +264,7 @@ internal static class GameCli
             return false;
         }
 
-        Console.WriteLine("Choose a destination (opposing-team occupied stars are excluded):");
+        Console.WriteLine("Choose a destination (enemy-occupied stars may be attacked on arrival):");
         for (var index = 0; index < destinations.Count; index++)
         {
             var destination = destinations[index];
@@ -292,6 +355,29 @@ internal static class GameCli
     private static void PrintState(GameState state)
     {
         Console.WriteLine(GameStateInspector.ToJson(state));
+    }
+
+    private static void PrintPlayerSummaries(
+        GameSession session,
+        GameState state,
+        int actingSeatNumber,
+        int previousEventCount)
+    {
+        var seatNumbers = state.Events
+            .Skip(previousEventCount)
+            .Select(gameEvent => gameEvent.SeatNumber)
+            .OfType<int>()
+            .Distinct()
+            .ToList();
+        if (!seatNumbers.Contains(actingSeatNumber))
+        {
+            seatNumbers.Insert(0, actingSeatNumber);
+        }
+
+        foreach (var seatNumber in seatNumbers)
+        {
+            Console.WriteLine(session.GetPlayerSummary(seatNumber, previousEventCount));
+        }
     }
 
     private static void PrintUsage()

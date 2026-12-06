@@ -16,14 +16,14 @@ public sealed class GameSessionTests
     }
 
     [Fact]
-    public void DestinationsExcludeStarsOccupiedByOpposingTeams()
+    public void DestinationsIncludeStarsOccupiedByOpposingTeams()
     {
         var session = CreateSession(sameSectorDestination: false);
 
         var destinations = session.GetValidDestinations("home-red");
 
         Assert.Contains(destinations, destination => destination.StarId == "neutral");
-        Assert.DoesNotContain(destinations, destination => destination.StarId == "home-blue");
+        Assert.Contains(destinations, destination => destination.StarId == "home-blue");
     }
 
     [Fact]
@@ -70,7 +70,157 @@ public sealed class GameSessionTests
         Assert.Contains(session.State.Events, gameEvent => gameEvent.Type == "arrived");
     }
 
-    private static GameSession CreateSession(bool sameSectorDestination)
+    [Theory]
+    [InlineData(3, 4, "combat-attacker-wins")]
+    [InlineData(5, 4, "combat-attacker-destroyed")]
+    [InlineData(4, 4, "combat-tie")]
+    public void ArrivalCombatUsesFleetTotals(int defendingShips, int attackingShips, string expectedCombatEvent)
+    {
+        var session = CreateSession(sameSectorDestination: false, neutralBlueShips: defendingShips);
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+
+        session.Depart(departure, destination.StarId, attackingShips);
+        session.FinishCurrentForceTurn();
+
+        Assert.Contains(session.State.Events, gameEvent => gameEvent.Type == expectedCombatEvent);
+        var neutral = session.State.Stars.Find(star => star.Id == "neutral")!;
+        var redShips = neutral.ShipStacks.Find(stack => stack.ForceId == "force-red")?.ShipCount ?? 0;
+        var blueShips = neutral.ShipStacks.Find(stack => stack.ForceId == "force-blue")?.ShipCount ?? 0;
+        var redJourney = session.State.WarpJourneys.Find(journey => journey.OwnerForceId == "force-red");
+
+        if (expectedCombatEvent == "combat-attacker-wins")
+        {
+            Assert.Equal(attackingShips, redShips);
+            Assert.Equal(0, blueShips);
+            Assert.Null(redJourney);
+        }
+        else if (expectedCombatEvent == "combat-attacker-destroyed")
+        {
+            Assert.Equal(0, redShips);
+            Assert.Equal(defendingShips, blueShips);
+            Assert.Null(redJourney);
+        }
+        else
+        {
+            Assert.Equal(0, redShips);
+            Assert.Equal(defendingShips, blueShips);
+            Assert.NotNull(redJourney);
+            Assert.True(redJourney.IsArrivalBlockedByCombat);
+        }
+    }
+
+    [Fact]
+    public void PlayerSummaryIncludesLastMoveAndStarAndHyperspacePositions()
+    {
+        var session = CreateSession(sameSectorDestination: false);
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+        var previousEventCount = session.State.Events.Count;
+
+        session.Depart(departure, destination.StarId, 4);
+
+        var summary = session.GetPlayerSummary(1, previousEventCount);
+
+        Assert.Contains("Last move: Red Force departs Red Home", summary);
+        Assert.Contains("Red Home (6 ships)", summary);
+        Assert.Contains("hyperspace 1/2 to Neutral (4 ships)", summary);
+    }
+
+    [Fact]
+    public void TiedArrivalCanRedirectToAnotherStarInTheSameSector()
+    {
+        var session = CreateSession(sameSectorDestination: false, neutralBlueShips: 4);
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+
+        session.Depart(departure, destination.StarId, 4);
+        session.FinishCurrentForceTurn();
+
+        var blockedArrival = Assert.Single(session.GetCombatBlockedArrivals());
+        var alternatives = session.GetBlockedArrivalAlternatives(blockedArrival.JourneyId);
+        Assert.Contains(alternatives, option => option.StarId == "neutral-alternate");
+        session.RedirectBlockedArrival(blockedArrival.JourneyId, "neutral-alternate");
+
+        var alternateStar = session.State.Stars.Find(star => star.Id == "neutral-alternate")!;
+        Assert.Equal(4, Assert.Single(alternateStar.ShipStacks).ShipCount);
+        Assert.DoesNotContain(
+            session.State.WarpJourneys,
+            journey => journey.Id == blockedArrival.JourneyId);
+    }
+
+    [Fact]
+    public void SameTurnArrivalsToOneStarCombineForCombat()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            neutralBlueShips: 4,
+            initialRedWarpShips: [3, 3]);
+
+        var neutral = session.State.Stars.Find(star => star.Id == "neutral")!;
+        Assert.Equal(6, Assert.Single(neutral.ShipStacks).ShipCount);
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "combat-attacker-wins"
+                && gameEvent.Message.Contains("6 arriving ships", StringComparison.Ordinal));
+        Assert.Empty(session.State.WarpJourneys);
+    }
+
+    [Fact]
+    public void SameTurnAlliedForceArrivalsCombineForCombat()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            neutralBlueShips: 4,
+            initialRedWarpShips: [3],
+            initialBlueWarpShips: [3],
+            blueAlliedWithRed: true);
+
+        var neutral = session.State.Stars.Find(star => star.Id == "neutral")!;
+        Assert.Equal(3, neutral.ShipStacks.Find(stack => stack.ForceId == "force-red")?.ShipCount);
+        Assert.Equal(3, neutral.ShipStacks.Find(stack => stack.ForceId == "force-blue")?.ShipCount);
+        Assert.DoesNotContain(neutral.ShipStacks, stack => stack.ForceId == "force-defender");
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "combat-attacker-wins"
+                && gameEvent.Message.Contains("6 arriving ships", StringComparison.Ordinal));
+        Assert.Empty(session.State.WarpJourneys);
+    }
+
+    [Fact]
+    public void SameSectorTiedDepartureOffersRedirectBeforeAdvancingTurn()
+    {
+        var session = CreateSession(sameSectorDestination: true, neutralBlueShips: 4);
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+
+        session.Depart(departure, destination.StarId, 4);
+
+        Assert.Equal(1, session.State.CurrentSeatNumber);
+        var blockedArrival = Assert.Single(session.GetCombatBlockedArrivals());
+        session.RedirectBlockedArrival(blockedArrival.JourneyId, "neutral-alternate");
+
+        Assert.Equal(2, session.State.CurrentSeatNumber);
+        Assert.Equal(
+            4,
+            Assert.Single(
+                session.State.Stars.Find(star => star.Id == "neutral-alternate")!.ShipStacks).ShipCount);
+    }
+
+    private static GameSession CreateSession(
+        bool sameSectorDestination,
+        int neutralBlueShips = 0,
+        int[]? initialRedWarpShips = null,
+        int[]? initialBlueWarpShips = null,
+        bool blueAlliedWithRed = false)
     {
         var firstSector = new SectorDefinition { Id = "sector-a", Row = 0, Column = 0 };
         var middleSector = sameSectorDestination
@@ -102,6 +252,7 @@ public sealed class GameSessionTests
                 [
                     CreateStar("home-red", "Red Home", firstSector.Id, isHomeStar: true),
                     CreateStar("neutral", "Neutral", middleSector.Id),
+                    CreateStar("neutral-alternate", "Neutral Alternate", middleSector.Id),
                     CreateStar("home-blue", "Blue Home", lastSector.Id, isHomeStar: true)
                 ]
             },
@@ -174,10 +325,71 @@ public sealed class GameSessionTests
             }
         };
 
+        if (blueAlliedWithRed)
+        {
+            scenario.Variants.Variants[0].SeatForceAssignments
+                .Find(assignment => assignment.ForceId == "force-blue")!
+                .TeamId = "Red";
+        }
+
         var state = new GameSetupService().CreateNewGame(scenario, "test-variant", 2);
+        if (blueAlliedWithRed)
+        {
+            state.Forces.Add(new GameForceState
+            {
+                Id = "force-defender",
+                Name = "Defender",
+                TeamId = "Blue",
+                IsActive = true
+            });
+        }
+
+        if (neutralBlueShips > 0)
+        {
+            var neutralStar = state.Stars.Find(star => star.Id == "neutral")!;
+            var defendingForceId = blueAlliedWithRed ? "force-defender" : "force-blue";
+            neutralStar.ControllerForceId = defendingForceId;
+            neutralStar.ShipStacks.Add(new ShipStackState
+            {
+                ForceId = defendingForceId,
+                ShipCount = neutralBlueShips
+            });
+        }
+
+        AddInitialWarpJourneys(state, "force-red", initialRedWarpShips);
+        AddInitialWarpJourneys(state, "force-blue", initialBlueWarpShips);
+
         var session = new GameSession(scenario, state);
         session.Start();
         return session;
+    }
+
+    private static void AddInitialWarpJourneys(GameState state, string forceId, int[]? shipCounts)
+    {
+        if (shipCounts != null)
+        {
+            for (var index = 0; index < shipCounts.Length; index++)
+            {
+                state.WarpJourneys.Add(new WarpJourneyState
+                {
+                    Id = $"preloaded-{forceId}-warp-{index + 1}",
+                    OwnerForceId = forceId,
+                    WarpNumber = index + 1,
+                    OriginStarId = "home-red",
+                    DestinationStarId = "neutral",
+                    TravelTimeTurns = 2,
+                    HyperspaceLevel = 1,
+                    ShipStacks =
+                    [
+                        new ShipStackState
+                        {
+                            ForceId = forceId,
+                            ShipCount = shipCounts[index]
+                        }
+                    ]
+                });
+            }
+        }
     }
 
     private static StarDefinition CreateStar(

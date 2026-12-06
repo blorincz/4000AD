@@ -152,6 +152,24 @@ public partial class Main : Control
         sidebar.AddChild(_variantEditorControls);
         BuildVariantControls(_variantEditorControls);
 
+        var galaxyView = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        content.AddChild(galaxyView);
+
+        var galaxyViewToolbar = new HBoxContainer();
+        galaxyView.AddChild(galaxyViewToolbar);
+        galaxyViewToolbar.AddChild(new Label
+        {
+            Text = "Scroll to zoom · right-drag to pan",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        });
+        var fitGalaxyButton = new Button { Text = "Fit galaxy" };
+        fitGalaxyButton.Pressed += () => _galaxyCanvas.ResetView();
+        galaxyViewToolbar.AddChild(fitGalaxyButton);
+
         _galaxyCanvas = new GalaxyCanvas
         {
             Galaxy = _galaxy,
@@ -162,7 +180,7 @@ public partial class Main : Control
         _galaxyCanvas.SectorSelected += OnSectorSelected;
         _galaxyCanvas.StarSelected += OnStarSelected;
         _galaxyCanvas.TravelDistanceOriginSelected += OnTravelDistanceOriginSelected;
-        content.AddChild(_galaxyCanvas);
+        galaxyView.AddChild(_galaxyCanvas);
         LoadBackgroundImageForScenario("res://Data/Scenarios/Classic4000AD/scenario.json");
     }
 
@@ -2053,6 +2071,7 @@ public partial class Main : Control
         _selectedColumn = -1;
 
         _galaxyCanvas.Galaxy = _galaxy;
+        _galaxyCanvas.ResetView();
         _galaxyCanvas.TravelDistanceTestMode = false;
         _galaxyCanvas.TravelDistanceOriginStarId = string.Empty;
         _galaxyCanvas.SelectedRow = -1;

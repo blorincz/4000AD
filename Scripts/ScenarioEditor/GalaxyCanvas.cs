@@ -11,6 +11,17 @@ public partial class GalaxyCanvas : Control
     private const int StarSectorNameFontSize = 9;
     private const float StarAttributeSymbolSize = 4;
     private const float StarAttributeStrokeWidth = 1.5f;
+    private const float PopulationIndicatorStrokeWidth = 1.0f;
+    private const float MinimumZoom = 0.5f;
+    private const float MaximumZoom = 4.0f;
+    private const float ZoomStep = 1.2f;
+    private const float ZoomSmoothing = 16.0f;
+
+    private float _zoom = 1.0f;
+    private float _targetZoom = 1.0f;
+    private Vector2 _panOffset = Vector2.Zero;
+    private Vector2 _targetPanOffset = Vector2.Zero;
+    private bool _isPanning;
 
     public GalaxyDefinition Galaxy { get; set; } = new();
     public Texture2D BackgroundTexture { get; set; }
@@ -26,6 +37,55 @@ public partial class GalaxyCanvas : Control
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Stop;
+        ClipContents = true;
+        SetProcess(false);
+    }
+
+    public override void _Process(double delta)
+    {
+        var blend = 1.0f - Mathf.Exp(-ZoomSmoothing * (float)delta);
+        _zoom = Mathf.Lerp(_zoom, _targetZoom, blend);
+        _panOffset = _panOffset.Lerp(_targetPanOffset, blend);
+
+        if (Mathf.Abs(_zoom - _targetZoom) < 0.001f
+            && _panOffset.DistanceTo(_targetPanOffset) < 0.05f)
+        {
+            _zoom = _targetZoom;
+            _panOffset = _targetPanOffset;
+            SetProcess(false);
+        }
+
+        QueueRedraw();
+    }
+
+    public override void _Input(InputEvent @event)
+    {
+        if (!_isPanning)
+        {
+            return;
+        }
+
+        if (@event is InputEventMouseMotion mouseMotion)
+        {
+            _panOffset += mouseMotion.Relative;
+            _targetPanOffset += mouseMotion.Relative;
+            QueueRedraw();
+        }
+        else if (@event is InputEventMouseButton
+                 { ButtonIndex: MouseButton.Right, Pressed: false })
+        {
+            _isPanning = false;
+        }
+    }
+
+    public void ResetView()
+    {
+        _zoom = 1.0f;
+        _targetZoom = 1.0f;
+        _panOffset = Vector2.Zero;
+        _targetPanOffset = Vector2.Zero;
+        SetProcess(false);
+        QueueRedraw();
     }
 
     public override void _Draw()
@@ -36,6 +96,7 @@ public partial class GalaxyCanvas : Control
         var cellSize = gridRect.Size.X / columns;
 
         DrawRect(new Rect2(Vector2.Zero, Size), Colors.MidnightBlue);
+        DrawSetTransform(GetViewOrigin(), 0, Vector2.One * _zoom);
         DrawRect(gridRect, ParseColor(Galaxy.BackgroundColor, Colors.MidnightBlue));
         if (BackgroundTexture != null)
         {
@@ -71,13 +132,38 @@ public partial class GalaxyCanvas : Control
         DrawStars(gridRect.Position, cellSize);
         DrawSectorNames(gridRect.Position, cellSize);
         DrawTravelDistanceOverlays(gridRect.Position, cellSize);
+        DrawSetTransform(Vector2.Zero, 0, Vector2.One);
     }
 
     public override void _GuiInput(InputEvent @event)
     {
-        if (@event is not InputEventMouseButton mouseEvent
-            || !mouseEvent.Pressed
-            || mouseEvent.ButtonIndex != MouseButton.Left
+        if (@event is not InputEventMouseButton mouseEvent)
+        {
+            return;
+        }
+
+        if (mouseEvent.ButtonIndex == MouseButton.Right)
+        {
+            _isPanning = mouseEvent.Pressed;
+            AcceptEvent();
+            return;
+        }
+
+        if (!mouseEvent.Pressed)
+        {
+            return;
+        }
+
+        if (mouseEvent.ButtonIndex is MouseButton.WheelUp or MouseButton.WheelDown)
+        {
+            ZoomAt(
+                mouseEvent.Position,
+                mouseEvent.ButtonIndex == MouseButton.WheelUp ? ZoomStep : 1.0f / ZoomStep);
+            AcceptEvent();
+            return;
+        }
+
+        if (mouseEvent.ButtonIndex != MouseButton.Left
             || Size.X <= 0
             || Size.Y <= 0
             || Galaxy.Columns <= 0
@@ -87,7 +173,8 @@ public partial class GalaxyCanvas : Control
         }
 
         var gridRect = GetGridRect();
-        if (!gridRect.HasPoint(mouseEvent.Position))
+        var mapPosition = ScreenToMapPosition(mouseEvent.Position);
+        if (!gridRect.HasPoint(mapPosition))
         {
             return;
         }
@@ -95,7 +182,7 @@ public partial class GalaxyCanvas : Control
         var cellSize = gridRect.Size.X / Galaxy.Columns;
         if (TravelDistanceTestMode)
         {
-            var selectedStar = FindStarAt(mouseEvent.Position, gridRect.Position, cellSize);
+            var selectedStar = FindStarAt(mapPosition, gridRect.Position, cellSize);
             if (selectedStar != null)
             {
                 TravelDistanceOriginSelected?.Invoke(selectedStar.Id);
@@ -105,11 +192,11 @@ public partial class GalaxyCanvas : Control
             return;
         }
 
-        var column = Math.Clamp((int)((mouseEvent.Position.X - gridRect.Position.X) / cellSize), 0, Galaxy.Columns - 1);
-        var row = Math.Clamp((int)((mouseEvent.Position.Y - gridRect.Position.Y) / cellSize), 0, Galaxy.Rows - 1);
+        var column = Math.Clamp((int)((mapPosition.X - gridRect.Position.X) / cellSize), 0, Galaxy.Columns - 1);
+        var row = Math.Clamp((int)((mapPosition.Y - gridRect.Position.Y) / cellSize), 0, Galaxy.Rows - 1);
         SectorSelected?.Invoke(row, column);
 
-        var clickedStar = FindStarAt(mouseEvent.Position, gridRect.Position, cellSize);
+        var clickedStar = FindStarAt(mapPosition, gridRect.Position, cellSize);
         if (clickedStar != null)
         {
             StarSelected?.Invoke(clickedStar.Id);
@@ -117,6 +204,27 @@ public partial class GalaxyCanvas : Control
 
         AcceptEvent();
     }
+
+    private void ZoomAt(Vector2 position, float factor)
+    {
+        var center = Size / 2;
+        var mapPosition = (position - center - _panOffset) / _zoom;
+        var targetZoom = Math.Clamp(_targetZoom * factor, MinimumZoom, MaximumZoom);
+        if (Mathf.IsEqualApprox(targetZoom, _targetZoom))
+        {
+            return;
+        }
+
+        _targetZoom = targetZoom;
+        _targetPanOffset = position - center - mapPosition * _targetZoom;
+        SetProcess(true);
+    }
+
+    private Vector2 GetViewOrigin() =>
+        Size / 2 + _panOffset - Size / 2 * _zoom;
+
+    private Vector2 ScreenToMapPosition(Vector2 screenPosition) =>
+        (screenPosition - GetViewOrigin()) / _zoom;
 
     private Rect2 GetGridRect()
     {
@@ -187,7 +295,7 @@ public partial class GalaxyCanvas : Control
             var baselineY = gridOrigin.Y + sector.Row * cellSize + cellSize * 0.025f
                 + font.GetAscent(SectorNameFontSize);
             var position = new Vector2(centerX - textWidth / 2, baselineY);
-            DrawString(font, position, name, HorizontalAlignment.Left, -1, SectorNameFontSize, lineColor);
+            DrawMapString(font, position, name, SectorNameFontSize, lineColor);
         }
     }
 
@@ -229,12 +337,10 @@ public partial class GalaxyCanvas : Control
             DrawRect(labelRect, new Color(0, 0, 0, 0.78f));
 
             var baseline = center.Y + (font.GetAscent(fontSize) - font.GetDescent(fontSize)) / 2;
-            DrawString(
+            DrawMapString(
                 font,
                 new Vector2(center.X - textWidth / 2, baseline),
                 distance,
-                HorizontalAlignment.Left,
-                -1,
                 fontSize,
                 Colors.White);
         }
@@ -252,12 +358,10 @@ public partial class GalaxyCanvas : Control
         var textWidth = font.GetStringSize(name, HorizontalAlignment.Left, -1, StarSectorNameFontSize).X;
         var lineColor = ParseColor(Galaxy.SectorLineColor, Colors.Black);
         var baselineY = center.Y - diameter / 2 + diameter * 0.02f + font.GetAscent(StarSectorNameFontSize);
-        DrawString(
+        DrawMapString(
             font,
             new Vector2(center.X - textWidth / 2, baselineY),
             name,
-            HorizontalAlignment.Left,
-            -1,
             StarSectorNameFontSize,
             lineColor);
     }
@@ -281,10 +385,10 @@ public partial class GalaxyCanvas : Control
         {
             DrawCircle(
                 new Vector2(markerCenterX, markerY),
-                (symbolSize - strokeWidth) / 2,
+                (symbolSize - PopulationIndicatorStrokeWidth) / 2,
                 Colors.Black,
                 false,
-                strokeWidth,
+                PopulationIndicatorStrokeWidth,
                 true);
             markerCenterX += symbolSize + gap;
         }
@@ -319,9 +423,26 @@ public partial class GalaxyCanvas : Control
         {
             var textWidth = font.GetStringSize(lines[index], HorizontalAlignment.Left, -1, fontSize).X;
             var position = new Vector2(center.X - textWidth / 2, baselineY + lineAdvance * index);
-            DrawString(font, position, lines[index], HorizontalAlignment.Left, -1, fontSize, Colors.Black);
+            DrawMapString(font, position, lines[index], fontSize, Colors.Black);
         }
     }
+
+    private void DrawMapString(Font font, Vector2 position, string text, int fontSize, Color color)
+    {
+        DrawSetTransform(Vector2.Zero, 0, Vector2.One);
+        DrawString(
+            font,
+            MapToScreenPosition(position),
+            text,
+            HorizontalAlignment.Left,
+            -1,
+            Math.Max(1, Mathf.RoundToInt(fontSize * _zoom)),
+            color);
+        DrawSetTransform(GetViewOrigin(), 0, Vector2.One * _zoom);
+    }
+
+    private Vector2 MapToScreenPosition(Vector2 mapPosition) =>
+        GetViewOrigin() + mapPosition * _zoom;
 
     private StarDefinition FindStarAt(Vector2 position, Vector2 gridOrigin, float cellSize)
     {

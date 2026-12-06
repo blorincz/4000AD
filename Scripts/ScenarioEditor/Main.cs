@@ -166,6 +166,14 @@ public partial class Main : Control
             Text = "Scroll to zoom · right-drag to pan",
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         });
+        var hyperspaceTracksToggle = new CheckBox { Text = "View hyperspace tracks" };
+        hyperspaceTracksToggle.Toggled += visible =>
+        {
+            _galaxyCanvas.ShowHyperspaceTracks = visible;
+            _galaxyCanvas.ResetView();
+        };
+        galaxyViewToolbar.AddChild(hyperspaceTracksToggle);
+
         var fitGalaxyButton = new Button { Text = "Fit galaxy" };
         fitGalaxyButton.Pressed += () => _galaxyCanvas.ResetView();
         galaxyViewToolbar.AddChild(fitGalaxyButton);

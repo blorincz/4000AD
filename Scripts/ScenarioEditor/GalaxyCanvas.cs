@@ -16,6 +16,14 @@ public partial class GalaxyCanvas : Control
     private const float MaximumZoom = 4.0f;
     private const float ZoomStep = 1.2f;
     private const float ZoomSmoothing = 16.0f;
+    private const float TrackOuterPadding = 8.0f;
+    private const float TrackBoardGap = 12.0f;
+    private const float TrackAccessoryHeightMultiplier = 2.3804352f;
+    private const float TrackLengthMultiplier = 1.05f;
+    private const float TrackVerticalAdjustment = 0.04f;
+    private static readonly Color HyperspaceTrackBackgroundColor = new(0.5f, 0.5f, 0.5f);
+    private static readonly Color DarkGray = new(0.25f, 0.25f, 0.25f);
+    private static readonly Color EntrySpaceTextColor = new(0.65f, 0.65f, 0.65f);
 
     private float _zoom = 1.0f;
     private float _targetZoom = 1.0f;
@@ -29,6 +37,7 @@ public partial class GalaxyCanvas : Control
     public int SelectedColumn { get; set; } = -1;
     public bool TravelDistanceTestMode { get; set; }
     public string TravelDistanceOriginStarId { get; set; } = string.Empty;
+    public bool ShowHyperspaceTracks { get; set; }
 
     public event Action<int, int> SectorSelected;
     public event Action<string> StarSelected;
@@ -97,6 +106,11 @@ public partial class GalaxyCanvas : Control
 
         DrawRect(new Rect2(Vector2.Zero, Size), Colors.MidnightBlue);
         DrawSetTransform(GetViewOrigin(), 0, Vector2.One * _zoom);
+        if (ShowHyperspaceTracks)
+        {
+            DrawHyperspaceTrackBackground(gridRect, GetHyperspaceTrackMetrics(cellSize));
+        }
+
         DrawRect(gridRect, ParseColor(Galaxy.BackgroundColor, Colors.MidnightBlue));
         if (BackgroundTexture != null)
         {
@@ -117,7 +131,11 @@ public partial class GalaxyCanvas : Control
             DrawLine(new Vector2(gridRect.Position.X, y), new Vector2(gridRect.End.X, y), lineColor, lineWidth);
         }
 
-        DrawRect(gridRect, lineColor, false, lineWidth);
+        DrawRect(
+            gridRect,
+            ShowHyperspaceTracks ? DarkGray : lineColor,
+            false,
+            ShowHyperspaceTracks ? 3.0f : lineWidth);
 
         if (SelectedRow >= 0 && SelectedRow < rows && SelectedColumn >= 0 && SelectedColumn < columns)
         {
@@ -132,6 +150,11 @@ public partial class GalaxyCanvas : Control
         DrawStars(gridRect.Position, cellSize);
         DrawSectorNames(gridRect.Position, cellSize);
         DrawTravelDistanceOverlays(gridRect.Position, cellSize);
+        if (ShowHyperspaceTracks)
+        {
+            DrawHyperspaceTracks(gridRect, GetHyperspaceTrackMetrics(cellSize));
+        }
+
         DrawSetTransform(Vector2.Zero, 0, Vector2.One);
     }
 
@@ -230,10 +253,321 @@ public partial class GalaxyCanvas : Control
     {
         var rows = Math.Max(1, Galaxy.Rows);
         var columns = Math.Max(1, Galaxy.Columns);
-        var cellSize = Math.Min(Size.X / columns, Size.Y / rows);
-        var gridSize = new Vector2(cellSize * columns, cellSize * rows);
-        return new Rect2((Size - gridSize) / 2, gridSize);
+        if (!ShowHyperspaceTracks)
+        {
+            var cellSize = Math.Min(Size.X / columns, Size.Y / rows);
+            var gridSize = new Vector2(cellSize * columns, cellSize * rows);
+            return new Rect2((Size - gridSize) / 2, gridSize);
+        }
+
+        var cellSizeWithTracks = Math.Min(Size.X / columns, Size.Y / rows);
+        for (var iteration = 0; iteration < 12; iteration++)
+        {
+            var metrics = GetHyperspaceTrackMetrics(cellSizeWithTracks);
+            var totalWidth = columns * cellSizeWithTracks + 2 * metrics.OuterMargin;
+            var totalHeight = rows * cellSizeWithTracks + 2 * metrics.OuterMargin;
+            var scale = Math.Min(Size.X / totalWidth, Size.Y / totalHeight);
+            if (scale >= 0.9999f)
+            {
+                break;
+            }
+
+            cellSizeWithTracks *= scale;
+        }
+
+        var trackMetrics = GetHyperspaceTrackMetrics(cellSizeWithTracks);
+        var contentSize = new Vector2(
+            columns * cellSizeWithTracks + 2 * trackMetrics.OuterMargin,
+            rows * cellSizeWithTracks + 2 * trackMetrics.OuterMargin);
+        var gridPosition = (Size - contentSize) / 2
+            + new Vector2(trackMetrics.OuterMargin, trackMetrics.OuterMargin);
+        return new Rect2(
+            gridPosition,
+            new Vector2(columns * cellSizeWithTracks, rows * cellSizeWithTracks));
     }
+
+    private HyperspaceTrackMetrics GetHyperspaceTrackMetrics(float cellSize)
+    {
+        var gap = Math.Max(3.0f, Galaxy.SectorLineWidth);
+        var coreLength = 3 * cellSize * TrackLengthMultiplier;
+        // Entry Space, seven squares, and seven gaps fill exactly three sectors.
+        var squareSize = Math.Max(1.0f, (coreLength - 7 * gap) / 8.2f);
+        var numberGap = gap;
+        var originalNumberFontSize = Math.Max(12, Mathf.RoundToInt(squareSize * 0.65f));
+        var numberFontSize = Math.Max(6, Mathf.RoundToInt(originalNumberFontSize / 2.0f));
+        var numberWidth = ThemeDB.FallbackFont
+            .GetStringSize("7", HorizontalAlignment.Left, -1, numberFontSize)
+            .X;
+        var accessoryGap = gap * 5;
+        var accessoryHeight = squareSize * TrackAccessoryHeightMultiplier;
+        var outerMargin = TrackBoardGap
+            + squareSize
+            + numberGap
+            + numberWidth
+            + TrackOuterPadding;
+
+        return new HyperspaceTrackMetrics(
+            squareSize,
+            gap,
+            numberGap,
+            numberFontSize,
+            numberWidth,
+            accessoryGap,
+            accessoryHeight,
+            coreLength,
+            outerMargin);
+    }
+
+    private void DrawHyperspaceTrackBackground(Rect2 gridRect, HyperspaceTrackMetrics metrics)
+    {
+        var outerRect = new Rect2(
+            gridRect.Position - Vector2.One * metrics.OuterMargin,
+            gridRect.Size + Vector2.One * metrics.OuterMargin * 2);
+        DrawRect(outerRect, HyperspaceTrackBackgroundColor);
+    }
+
+    private void DrawHyperspaceTracks(Rect2 gridRect, HyperspaceTrackMetrics metrics)
+    {
+        for (var quarterTurns = 0; quarterTurns < 4; quarterTurns++)
+        {
+            // South, west, north, and east players use the west, north, east, and south tracks.
+            var rotation = quarterTurns * Mathf.Pi / 2;
+            var pivot = GetTrackPivot(gridRect, metrics, quarterTurns);
+            var hasLabelBox = quarterTurns is 0 or 2;
+            DrawPlayerHyperspaceTrack(
+                metrics,
+                pivot,
+                rotation,
+                hasLabelBox);
+        }
+
+        SetMapTransform();
+    }
+
+    private Vector2 GetTrackPivot(
+        Rect2 gridRect,
+        HyperspaceTrackMetrics metrics,
+        int quarterTurns)
+    {
+        return quarterTurns switch
+        {
+            0 => new Vector2(
+                gridRect.Position.X - TrackBoardGap - metrics.NumberGap
+                    - metrics.NumberWidth - metrics.SquareSize / 2,
+                gridRect.GetCenter().Y
+                    + metrics.CoreLength * TrackVerticalAdjustment
+                    + metrics.SquareSize),
+            1 => new Vector2(
+                gridRect.GetCenter().X,
+                gridRect.Position.Y - TrackBoardGap - metrics.NumberGap
+                    - metrics.NumberWidth - metrics.SquareSize / 2),
+            2 => new Vector2(
+                gridRect.End.X + TrackBoardGap + metrics.NumberGap
+                    + metrics.NumberWidth + metrics.SquareSize / 2,
+                gridRect.GetCenter().Y
+                    - metrics.CoreLength * TrackVerticalAdjustment
+                    - metrics.SquareSize),
+            _ => new Vector2(
+                gridRect.GetCenter().X,
+                gridRect.End.Y + TrackBoardGap + metrics.NumberGap
+                    + metrics.NumberWidth + metrics.SquareSize / 2)
+        };
+    }
+
+    private void DrawPlayerHyperspaceTrack(
+        HyperspaceTrackMetrics metrics,
+        Vector2 pivot,
+        float rotation,
+        bool hasLabelBox)
+    {
+        var squareX = pivot.X - metrics.SquareSize / 2;
+        var trackTop = pivot.Y - metrics.CoreLength / 2;
+        if (hasLabelBox)
+        {
+            var label = new Rect2(
+                squareX,
+                trackTop - metrics.AccessoryGap - metrics.AccessoryHeight,
+                metrics.SquareSize,
+                metrics.AccessoryHeight);
+            DrawHyperspaceAccessory(RotateRectAround(label, pivot, rotation));
+        }
+
+        for (var number = 7; number >= 1; number--)
+        {
+            var y = trackTop + (7 - number) * (metrics.SquareSize + metrics.Gap);
+            var square = new Rect2(squareX, y, metrics.SquareSize, metrics.SquareSize);
+            DrawHyperspaceSquare(
+                square,
+                number,
+                metrics,
+                pivot,
+                rotation);
+        }
+
+        var entryY = trackTop + 7 * (metrics.SquareSize + metrics.Gap);
+        DrawEntrySpace(
+            new Rect2(
+                squareX,
+                entryY,
+                metrics.SquareSize,
+                metrics.SquareSize * 1.2f),
+            metrics.SquareSize,
+            pivot,
+            rotation);
+    }
+
+    private void DrawEntrySpace(
+        Rect2 rect,
+        float squareSize,
+        Vector2 center,
+        float rotation)
+    {
+        DrawRect(RotateRectAround(rect, center, rotation), Colors.Black);
+        var font = ThemeDB.FallbackFont;
+        var leftWidth = rect.Size.X * 0.4f;
+        var padding = Math.Max(1.0f, squareSize * 0.035f);
+        var dividerX = rect.Position.X + leftWidth;
+        var arrowFontSize = Math.Max(6, Mathf.RoundToInt(rect.Size.Y * 0.5f));
+        var arrowWidth = font.GetStringSize("↑", HorizontalAlignment.Left, -1, arrowFontSize).X;
+        const float arrowHorizontalScale = 0.6f;
+        var arrowMargin = arrowWidth * arrowHorizontalScale / 2 + padding * 0.2f;
+        var englishWidth = leftWidth - padding - arrowMargin;
+        var frenchWidth = rect.Size.X - leftWidth - padding - arrowMargin;
+        var fontSize = Math.Max(4, Mathf.RoundToInt(squareSize * 0.22f));
+        while (fontSize > 4
+               && (Math.Max(
+                       font.GetStringSize("ENTRY", HorizontalAlignment.Left, -1, fontSize).X,
+                       font.GetStringSize("SPACE", HorizontalAlignment.Left, -1, fontSize).X) > englishWidth
+                   || Math.Max(
+                       font.GetStringSize("ENTRÉE", HorizontalAlignment.Left, -1, fontSize).X,
+                       font.GetStringSize("D'ESPACE", HorizontalAlignment.Left, -1, fontSize).X) > frenchWidth))
+        {
+            fontSize--;
+        }
+
+        var lineAdvance = fontSize * 0.9f;
+        var firstBaseline = rect.Position.Y + rect.Size.Y * 0.34f
+            - lineAdvance - font.GetDescent(fontSize);
+        var englishFirstWidth = font.GetStringSize("ENTRY", HorizontalAlignment.Left, -1, fontSize).X;
+        DrawTrackString(
+            font,
+            new Vector2(dividerX - arrowMargin - englishFirstWidth, firstBaseline),
+            "ENTRY",
+            fontSize,
+            EntrySpaceTextColor,
+            center,
+            rotation);
+        DrawTrackString(
+            font,
+            new Vector2(
+                dividerX - arrowMargin
+                    - font.GetStringSize("SPACE", HorizontalAlignment.Left, -1, fontSize).X,
+                firstBaseline + lineAdvance),
+            "SPACE",
+            fontSize,
+            EntrySpaceTextColor,
+            center,
+            rotation);
+        DrawTrackString(
+            font,
+            new Vector2(dividerX + arrowMargin, firstBaseline),
+            "ENTRÉE",
+            fontSize,
+            EntrySpaceTextColor,
+            center,
+            rotation);
+        DrawTrackString(
+            font,
+            new Vector2(dividerX + arrowMargin, firstBaseline + lineAdvance),
+            "D'ESPACE",
+            fontSize,
+            EntrySpaceTextColor,
+            center,
+            rotation);
+
+        var arrowBaseline = rect.Position.Y + rect.Size.Y * 0.55f
+            - font.GetDescent(arrowFontSize);
+        DrawTrackString(
+            font,
+            new Vector2(dividerX - arrowWidth * arrowHorizontalScale / 2, arrowBaseline),
+            "↑",
+            arrowFontSize,
+            EntrySpaceTextColor,
+            center,
+            rotation,
+            arrowHorizontalScale);
+    }
+
+    private void DrawHyperspaceSquare(
+        Rect2 rect,
+        int number,
+        HyperspaceTrackMetrics metrics,
+        Vector2 center,
+        float rotation)
+    {
+        DrawRect(RotateRectAround(rect, center, rotation), Colors.Black);
+        var font = ThemeDB.FallbackFont;
+        var text = number.ToString();
+        var textWidth = font
+            .GetStringSize(text, HorizontalAlignment.Left, -1, metrics.NumberFontSize)
+            .X;
+        var textX = rect.End.X + metrics.NumberGap
+            + (metrics.NumberWidth - textWidth) / 2;
+        var baselineY = rect.GetCenter().Y
+            + (font.GetAscent(metrics.NumberFontSize) - font.GetDescent(metrics.NumberFontSize)) / 2;
+        DrawTrackString(
+            font,
+            new Vector2(textX, baselineY),
+            text,
+            metrics.NumberFontSize,
+            Colors.Black,
+            center,
+            rotation);
+    }
+
+    private void DrawHyperspaceAccessory(Rect2 rect)
+    {
+        DrawRect(rect, DarkGray);
+        DrawRect(rect, Colors.Black, false, 2.5f);
+    }
+
+    private static Rect2 RotateRectAround(Rect2 rect, Vector2 center, float rotation)
+    {
+        var rotatedCenter = center + (rect.GetCenter() - center).Rotated(rotation);
+        var cosine = Mathf.Abs(Mathf.Cos(rotation));
+        var sine = Mathf.Abs(Mathf.Sin(rotation));
+        var rotatedSize = new Vector2(
+            cosine * rect.Size.X + sine * rect.Size.Y,
+            sine * rect.Size.X + cosine * rect.Size.Y);
+        return new Rect2(rotatedCenter - rotatedSize / 2, rotatedSize);
+    }
+
+    private void DrawTrackString(
+        Font font,
+        Vector2 position,
+        string text,
+        int fontSize,
+        Color color,
+        Vector2 center,
+        float rotation,
+        float horizontalScale = 1.0f)
+    {
+        var rotatedPosition = center + (position - center).Rotated(rotation);
+        var screenPosition = GetViewOrigin() + rotatedPosition * _zoom;
+        DrawSetTransform(screenPosition, rotation, new Vector2(horizontalScale, 1));
+        DrawString(
+            font,
+            Vector2.Zero,
+            text,
+            HorizontalAlignment.Left,
+            -1,
+            Math.Max(1, Mathf.RoundToInt(fontSize * _zoom)),
+            color);
+        SetMapTransform();
+    }
+
+    private void SetMapTransform() =>
+        DrawSetTransform(GetViewOrigin(), 0, Vector2.One * _zoom);
 
     private void DrawStars(Vector2 gridOrigin, float cellSize)
     {
@@ -497,6 +831,17 @@ public partial class GalaxyCanvas : Control
         };
         return sectorSize * fraction;
     }
+
+    private readonly record struct HyperspaceTrackMetrics(
+        float SquareSize,
+        float Gap,
+        float NumberGap,
+        int NumberFontSize,
+        float NumberWidth,
+        float AccessoryGap,
+        float AccessoryHeight,
+        float CoreLength,
+        float OuterMargin);
 
     private static Color ParseColor(string value, Color fallback)
     {

@@ -215,6 +215,62 @@ public sealed class GameSessionTests
                 session.State.Stars.Find(star => star.Id == "neutral-alternate")!.ShipStacks).ShipCount);
     }
 
+    [Theory]
+    [InlineData(AiStrategyIds.Aggressive)]
+    [InlineData(AiStrategyIds.Defensive)]
+    [InlineData(AiStrategyIds.Expansionist)]
+    [InlineData(AiStrategyIds.Balanced)]
+    public void AiStrategyMakesALegalMove(string strategyId)
+    {
+        var session = CreateSession(sameSectorDestination: false);
+        var seat = session.State.Seats.Find(candidate => candidate.SeatNumber == 1)!;
+        seat.IsAi = true;
+        seat.StrategyId = strategyId;
+
+        var move = new AiPlayerController().PlayOneAction(session);
+
+        Assert.Equal(strategyId, move.StrategyId);
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type is "departed" or "force-turn-finished");
+    }
+
+    [Fact]
+    public void AiRunnerPersistsIndependentReplaySnapshotsAndCanStepThroughThem()
+    {
+        var session = CreateSession(sameSectorDestination: false);
+        foreach (var seat in session.State.Seats)
+        {
+            seat.IsAi = true;
+            seat.StrategyId = AiStrategyIds.Balanced;
+        }
+
+        var recorder = new GameReplayRecorder(session.State);
+        var result = new AiGameRunner().Run(session, recorder, maximumTurnNumber: 1);
+        var replayPath = Path.Combine(Path.GetTempPath(), $"4000ad-{Guid.NewGuid():N}.json");
+        try
+        {
+            var savedPath = recorder.Save(replayPath);
+            var replay = GameReplayPlayer.Load(savedPath);
+
+            Assert.True(result.ActionsTaken > 0);
+            Assert.Equal("Turn limit reached.", result.StopReason);
+            Assert.True(replay.Document.Frames.Count > 1);
+            Assert.Empty(replay.Document.Frames[0].State.WarpJourneys);
+            Assert.True(replay.MoveNext());
+            Assert.NotEmpty(replay.CurrentFrame.State.WarpJourneys);
+            Assert.True(replay.MovePrevious());
+            Assert.Empty(replay.CurrentFrame.State.WarpJourneys);
+        }
+        finally
+        {
+            if (File.Exists(replayPath))
+            {
+                File.Delete(replayPath);
+            }
+        }
+    }
+
     private static GameSession CreateSession(
         bool sameSectorDestination,
         int neutralBlueShips = 0,

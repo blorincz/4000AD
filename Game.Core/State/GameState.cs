@@ -30,7 +30,8 @@ public sealed class GameSeatState
     public int SeatNumber { get; init; }
     public string PlayerId { get; init; } = string.Empty;
     public string PlayerName { get; init; } = string.Empty;
-    public bool IsAi { get; init; }
+    public bool IsAi { get; set; }
+    public string StrategyId { get; set; } = string.Empty;
     public List<string> ForceIds { get; init; } = [];
     public List<string> TeamIds { get; init; } = [];
 }

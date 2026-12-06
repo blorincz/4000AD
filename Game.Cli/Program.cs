@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Game.Engine;
 using Game.Scenarios;
 
@@ -27,6 +28,17 @@ internal static class GameCli
             return 0;
         }
 
+        if (options.ReplayPath != null)
+        {
+            if (options.Interactive || options.AiVsAi || options.ReplayFilePath != null)
+            {
+                Console.Error.WriteLine("--replay cannot be combined with game or replay-save options.");
+                return 2;
+            }
+
+            return RunReplay(options.ReplayPath);
+        }
+
         if (string.IsNullOrWhiteSpace(options.VariantId) || options.PlayerCount is null)
         {
             Console.Error.WriteLine("Specify both --variant and --players.");
@@ -34,13 +46,36 @@ internal static class GameCli
             return 2;
         }
 
+        if (options.AiVsAi && options.Interactive)
+        {
+            Console.Error.WriteLine("--ai-vs-ai cannot be combined with --interactive.");
+            return 2;
+        }
+
+        if (!options.AiVsAi
+            && (options.StrategyIds != null || options.ReplayFilePath != null || options.MaximumTurns.HasValue))
+        {
+            Console.Error.WriteLine("--strategies, --replay-file, and --max-turns require --ai-vs-ai.");
+            return 2;
+        }
+
         try
         {
             var scenario = new ScenarioLoader().Load(options.ScenarioPath ?? DefaultScenarioPath);
             var state = new GameSetupService().CreateNewGame(scenario, options.VariantId, options.PlayerCount.Value);
+            if (options.AiVsAi)
+            {
+                ConfigureAiSeats(state, options.StrategyIds);
+            }
+
             var session = new GameSession(scenario, state);
             session.Start();
             PrintState(state);
+            if (options.AiVsAi)
+            {
+                return RunAiVsAi(session, options);
+            }
+
             return options.Interactive ? RunInteractive(session) : 0;
         }
         catch (GameSetupException exception)
@@ -50,12 +85,12 @@ internal static class GameCli
         }
         catch (IOException exception)
         {
-            Console.Error.WriteLine($"Could not load scenario: {exception.Message}");
+            Console.Error.WriteLine($"Could not load scenario or save replay: {exception.Message}");
             return 1;
         }
         catch (UnauthorizedAccessException exception)
         {
-            Console.Error.WriteLine($"Could not load scenario: {exception.Message}");
+            Console.Error.WriteLine($"Could not load scenario or save replay: {exception.Message}");
             return 1;
         }
         catch (ArgumentException exception)
@@ -78,6 +113,33 @@ internal static class GameCli
                     break;
                 case "--interactive":
                     options.Interactive = true;
+                    break;
+                case "--ai-vs-ai":
+                    options.AiVsAi = true;
+                    break;
+                case "--strategies":
+                    options.StrategyIds = ReadValue(args, ref index, "--strategies")
+                        .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    if (options.StrategyIds.Length == 0)
+                    {
+                        throw new ArgumentException("Specify at least one strategy after --strategies.");
+                    }
+
+                    break;
+                case "--replay-file":
+                    options.ReplayFilePath = ReadValue(args, ref index, "--replay-file");
+                    break;
+                case "--replay":
+                    options.ReplayPath = ReadValue(args, ref index, "--replay");
+                    break;
+                case "--max-turns":
+                    var maximumTurns = ReadValue(args, ref index, "--max-turns");
+                    if (!int.TryParse(maximumTurns, out var parsedMaximumTurns) || parsedMaximumTurns < 1)
+                    {
+                        throw new ArgumentException($"'{maximumTurns}' is not a valid positive turn limit.");
+                    }
+
+                    options.MaximumTurns = parsedMaximumTurns;
                     break;
                 case "--scenario":
                     options.ScenarioPath = ReadValue(args, ref index, "--scenario");
@@ -110,6 +172,126 @@ internal static class GameCli
         }
 
         return args[++index];
+    }
+
+    private static void ConfigureAiSeats(GameState state, string[]? requestedStrategies)
+    {
+        var strategies = requestedStrategies
+            ?? Enumerable.Range(0, state.Seats.Count)
+                .Select(index => AiStrategyIds.All[index % AiStrategyIds.All.Count])
+                .ToArray();
+        if (strategies.Length != state.Seats.Count)
+        {
+            throw new ArgumentException(
+                $"Specify exactly {state.Seats.Count} strategies, one per seat.");
+        }
+
+        for (var index = 0; index < strategies.Length; index++)
+        {
+            var strategy = strategies[index].ToLowerInvariant();
+            if (!AiStrategyIds.IsValid(strategy))
+            {
+                throw new ArgumentException(
+                    $"Unknown AI strategy '{strategies[index]}'. Choose from: " +
+                    string.Join(", ", AiStrategyIds.All) + ".");
+            }
+
+            state.Seats[index].IsAi = true;
+            state.Seats[index].StrategyId = strategy;
+        }
+    }
+
+    private static int RunAiVsAi(GameSession session, CliOptions options)
+    {
+        var state = session.State;
+        var replay = new GameReplayRecorder(state);
+        var result = new AiGameRunner().Run(
+            session,
+            replay,
+            options.MaximumTurns ?? 100,
+            action => Console.WriteLine(action));
+        var replayPath = options.ReplayFilePath
+            ?? Path.Combine(
+                "Replays",
+                $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{state.VariantId}.json");
+        var savedPath = replay.Save(replayPath);
+
+        Console.WriteLine();
+        Console.WriteLine($"AI game stopped after {result.ActionsTaken} actions: {result.StopReason}");
+        Console.WriteLine($"Replay saved to {savedPath}");
+        PrintState(state);
+        return 0;
+    }
+
+    private static int RunReplay(string replayPath)
+    {
+        try
+        {
+            var replay = GameReplayPlayer.Load(replayPath);
+            PrintReplayFrame(replay);
+            while (true)
+            {
+                Console.Write("Replay [n]ext, [p]revious, [q]uit: ");
+                var input = Console.ReadLine();
+                if (input == null || string.Equals(input, "q", StringComparison.OrdinalIgnoreCase))
+                {
+                    return 0;
+                }
+
+                var moved = input.Trim().ToLowerInvariant() switch
+                {
+                    "" or "n" => replay.MoveNext(),
+                    "p" => replay.MovePrevious(),
+                    _ => false
+                };
+                if (moved)
+                {
+                    PrintReplayFrame(replay);
+                }
+                else if (input.Trim().ToLowerInvariant() is "" or "n" or "p")
+                {
+                    Console.WriteLine("No frame in that direction.");
+                }
+                else
+                {
+                    Console.WriteLine("Enter n, p, or q.");
+                }
+            }
+        }
+        catch (InvalidDataException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
+        catch (IOException exception)
+        {
+            Console.Error.WriteLine($"Could not read replay: {exception.Message}");
+            return 1;
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            Console.Error.WriteLine($"Could not read replay: {exception.Message}");
+            return 1;
+        }
+        catch (JsonException exception)
+        {
+            Console.Error.WriteLine($"Replay JSON is invalid: {exception.Message}");
+            return 1;
+        }
+    }
+
+    private static void PrintReplayFrame(GameReplayPlayer replay)
+    {
+        var frame = replay.CurrentFrame;
+        Console.WriteLine();
+        Console.WriteLine(
+            $"Frame {frame.FrameNumber + 1}/{replay.Document.Frames.Count} — " +
+            $"Turn {frame.TurnNumber}: {frame.Action}");
+        PrintState(frame.State);
+        if (frame.FrameNumber + 1 == replay.Document.Frames.Count)
+        {
+            Console.WriteLine($"Replay end: {replay.Document.StopReason}");
+        }
     }
 
     private static int RunInteractive(GameSession session)
@@ -442,15 +624,24 @@ internal static class GameCli
         Console.WriteLine(
             "Usage: dotnet run --project Game.Cli\\Game.Cli.csproj -- " +
             "--variant <variant-id> --players <count> " +
-            "[--scenario <path>] [--interactive]");
+            "[--scenario <path>] [--interactive | --ai-vs-ai] " +
+            "[--strategies <id1,id2,...>] [--max-turns <count>] [--replay-file <path>]");
+        Console.WriteLine(
+            "       dotnet run --project Game.Cli\\Game.Cli.csproj -- --replay <path>");
+        Console.WriteLine($"AI strategies: {string.Join(", ", AiStrategyIds.All)}");
     }
 
     private sealed class CliOptions
     {
         public string? ScenarioPath { get; set; }
         public string? VariantId { get; set; }
+        public string? ReplayFilePath { get; set; }
+        public string? ReplayPath { get; set; }
         public int? PlayerCount { get; set; }
+        public int? MaximumTurns { get; set; }
+        public string[]? StrategyIds { get; set; }
         public bool Interactive { get; set; }
+        public bool AiVsAi { get; set; }
         public bool ShowHelp { get; set; }
     }
 }

@@ -23,7 +23,8 @@ public partial class GalaxyCanvas : Control
     private const float TrackVerticalAdjustment = 0.04f;
     private static readonly Color HyperspaceTrackBackgroundColor = new(0.7f, 0.7f, 0.7f);
     private static readonly Color DarkGray = new(0.25f, 0.25f, 0.25f);
-    private static readonly Color HyperspaceAccessoryBackgroundColor = new(0.6f, 0.6f, 0.6f);
+    private static readonly Color WestHyperspaceAccessoryBackgroundColor = new(0.6f, 0.6f, 0.6f);
+    private static readonly Color EastHyperspaceAccessoryBackgroundColor = new(0.35f, 0.35f, 0.35f);
     private static readonly Color EntrySpaceTextColor = new(0.65f, 0.65f, 0.65f);
 
     private float _zoom = 1.0f;
@@ -390,10 +391,17 @@ public partial class GalaxyCanvas : Control
                 trackTop - metrics.AccessoryGap - metrics.AccessoryHeight,
                 metrics.SquareSize,
                 metrics.AccessoryHeight);
-            DrawHyperspaceAccessory(RotateRectAround(label, pivot, rotation));
+            var backgroundColor = Mathf.IsEqualApprox(rotation, Mathf.Pi)
+                ? EastHyperspaceAccessoryBackgroundColor
+                : WestHyperspaceAccessoryBackgroundColor;
+            DrawHyperspaceAccessory(RotateRectAround(label, pivot, rotation), backgroundColor);
             if (Mathf.IsZeroApprox(rotation))
             {
                 DrawWestTrackLabel(label, pivot, rotation);
+            }
+            else if (Mathf.IsEqualApprox(rotation, Mathf.Pi))
+            {
+                DrawEastTrackLabel(label, pivot, rotation);
             }
         }
 
@@ -530,9 +538,9 @@ public partial class GalaxyCanvas : Control
             rotation);
     }
 
-    private void DrawHyperspaceAccessory(Rect2 rect)
+    private void DrawHyperspaceAccessory(Rect2 rect, Color backgroundColor)
     {
-        DrawRect(rect, HyperspaceAccessoryBackgroundColor);
+        DrawRect(rect, backgroundColor);
         DrawRect(rect, Colors.Black, false, 2.5f);
     }
 
@@ -613,6 +621,62 @@ public partial class GalaxyCanvas : Control
             bodyFontSize, trackCenter, trackRotation);
         DrawWestTrackLabelString(
             label, font, new Vector2(frenchX, secondBaseline), frenchSecondLine,
+            bodyFontSize, trackCenter, trackRotation);
+    }
+
+    private void DrawEastTrackLabel(Rect2 label, Vector2 trackCenter, float trackRotation)
+    {
+        var font = ThemeDB.FallbackFont;
+        var layoutWidth = label.Size.Y;
+        var layoutHeight = label.Size.X;
+        var regionStart = layoutWidth * 0.02f;
+        var regionEnd = layoutWidth;
+        var contentWidth = regionEnd - regionStart;
+        var columnGap = contentWidth * 0.035f;
+        var columnWidth = contentWidth - columnGap;
+        var englishWidth = columnWidth * 0.4f;
+        var frenchWidth = columnWidth - englishWidth;
+        var bodyFontSize = Math.Max(4, Mathf.RoundToInt(layoutHeight * 0.17f));
+        while (bodyFontSize > 4
+               && (Math.Max(
+                       font.GetStringSize("HOME", HorizontalAlignment.Left, -1, bodyFontSize).X,
+                       font.GetStringSize("STARS", HorizontalAlignment.Left, -1, bodyFontSize).X) > englishWidth
+                   || Math.Max(
+                       font.GetStringSize("ÉTOILES", HorizontalAlignment.Left, -1, bodyFontSize).X,
+                       font.GetStringSize("NATIONALES", HorizontalAlignment.Left, -1, bodyFontSize).X) > frenchWidth))
+        {
+            bodyFontSize--;
+        }
+
+        var englishX = regionStart;
+        var frenchX = regionStart + englishWidth + columnGap;
+        var bodyLineAdvance = bodyFontSize * 1.2f;
+        var bodyFirstBaseline = (layoutHeight - bodyLineAdvance * 2) / 2
+            + font.GetAscent(bodyFontSize);
+        var bodySecondBaseline = bodyFirstBaseline + bodyLineAdvance;
+
+        foreach (var (text, baseline) in new[]
+                 {
+                     ("HOME", bodyFirstBaseline),
+                     ("STARS", bodySecondBaseline)
+                 })
+        {
+            var textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1, bodyFontSize).X;
+            DrawWestTrackLabelString(
+                label,
+                font,
+                new Vector2(englishX + (englishWidth - textWidth) / 2, baseline),
+                text,
+                bodyFontSize,
+                trackCenter,
+                trackRotation);
+        }
+
+        DrawWestTrackLabelString(
+            label, font, new Vector2(frenchX, bodyFirstBaseline), "ÉTOILES",
+            bodyFontSize, trackCenter, trackRotation);
+        DrawWestTrackLabelString(
+            label, font, new Vector2(frenchX, bodySecondBaseline), "NATIONALES",
             bodyFontSize, trackCenter, trackRotation);
     }
 

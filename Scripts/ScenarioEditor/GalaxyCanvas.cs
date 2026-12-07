@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using Game;
+using Game.Engine;
 using Game.Scenarios;
 using Godot;
 
@@ -21,6 +24,7 @@ public partial class GalaxyCanvas : Control
     private const float TrackAccessoryHeightMultiplier = 2.3804352f;
     private const float TrackLengthMultiplier = 1.05f;
     private const float TrackVerticalAdjustment = 0.04f;
+    private const float ShipMarkerSizeMultiplier = 0.035f;
     private static readonly Color HyperspaceTrackBackgroundColor = new(0.7f, 0.7f, 0.7f);
     private static readonly Color DarkGray = new(0.25f, 0.25f, 0.25f);
     private static readonly Color WestHyperspaceAccessoryBackgroundColor = new(0.6f, 0.6f, 0.6f);
@@ -34,7 +38,12 @@ public partial class GalaxyCanvas : Control
     private bool _isPanning;
 
     public GalaxyDefinition Galaxy { get; set; } = new();
+    public GameState DisplayState { get; set; }
     public Texture2D BackgroundTexture { get; set; }
+    public HashSet<string> AvailableGameOriginStarIds { get; set; } = new(StringComparer.Ordinal);
+    public HashSet<string> AvailableGameDestinationStarIds { get; set; } = new(StringComparer.Ordinal);
+    public string SelectedGameOriginStarId { get; set; } = string.Empty;
+    public string SelectedGameDestinationStarId { get; set; } = string.Empty;
     public int SelectedRow { get; set; } = -1;
     public int SelectedColumn { get; set; } = -1;
     public bool TravelDistanceTestMode { get; set; }
@@ -344,6 +353,91 @@ public partial class GalaxyCanvas : Control
         }
 
         SetMapTransform();
+        DrawWarpJourneys(gridRect, metrics);
+        SetMapTransform();
+    }
+
+    private void DrawWarpJourneys(Rect2 gridRect, HyperspaceTrackMetrics metrics)
+    {
+        if (DisplayState == null)
+        {
+            return;
+        }
+
+        var cellSize = gridRect.Size.X / Math.Max(1, Galaxy.Columns);
+        foreach (var journey in DisplayState.WarpJourneys)
+        {
+            if (journey.TravelTimeTurns == 1)
+            {
+                continue;
+            }
+
+            var forceIndex = DisplayState.Forces.FindIndex(force => force.Id == journey.OwnerForceId);
+            if (forceIndex is < 0 or > 3)
+            {
+                throw new InvalidOperationException(
+                    $"Warp journey '{journey.Id}' references unknown force '{journey.OwnerForceId}'.");
+            }
+
+            if (journey.HyperspaceLevel is < 1 or > 7)
+            {
+                throw new InvalidOperationException(
+                    $"Warp journey '{journey.Id}' has invalid hyperspace level {journey.HyperspaceLevel}.");
+            }
+
+            var quarterTurns = forceIndex;
+            var trackRotation = quarterTurns * Mathf.Pi / 2;
+            var pivot = GetTrackPivot(gridRect, metrics, quarterTurns);
+            var squareY = pivot.Y - metrics.CoreLength / 2
+                + (7 - journey.HyperspaceLevel) * (metrics.SquareSize + metrics.Gap);
+            var squareCenter = pivot + (
+                new Vector2(pivot.X, squareY + metrics.SquareSize / 2) - pivot
+            ).Rotated(trackRotation);
+
+            var markerSize = new Vector2(metrics.SquareSize * 0.72f, metrics.SquareSize * 0.66f);
+            var markerBounds = new Rect2(squareCenter - markerSize / 2, markerSize);
+            var origin = Galaxy.Stars.Find(star => star.Id == journey.OriginStarId);
+            var sector = origin == null
+                ? null
+                : Galaxy.Sectors.Find(candidate => candidate.Id == origin.SectorId);
+            var holeIndex = -1;
+            if (sector?.Name.Length == 1)
+            {
+                var letter = char.ToLowerInvariant(sector.Name[0]);
+                if (letter is >= 'a' and <= 'l')
+                {
+                    holeIndex = letter - 'a';
+                }
+            }
+
+            var force = DisplayState.Forces[forceIndex];
+            var markerRotation = trackRotation + Mathf.Pi / 2;
+            GamePieceRenderer.DrawWarpMarker(
+                this,
+                markerBounds,
+                HyperspaceTrackBackgroundColor,
+                GetViewOrigin(),
+                _zoom,
+                holeIndex,
+                ParseColor(force.Color, Colors.White),
+                markerRotation);
+
+            var shipStacks = new List<(Color Color, int ShipCount)>();
+            foreach (var stack in journey.ShipStacks)
+            {
+                var stackForce = DisplayState.Forces.Find(candidate => candidate.Id == stack.ForceId)
+                    ?? throw new InvalidOperationException(
+                        $"Warp journey '{journey.Id}' references unknown ship force '{stack.ForceId}'.");
+                shipStacks.Add((ParseColor(stackForce.Color, Colors.White), stack.ShipCount));
+            }
+
+            GamePieceRenderer.DrawWarpShipMarkers(
+                this,
+                markerBounds,
+                shipStacks,
+                cellSize * ShipMarkerSizeMultiplier,
+                markerRotation);
+        }
     }
 
     private Vector2 GetTrackPivot(
@@ -885,6 +979,97 @@ public partial class GalaxyCanvas : Control
             DrawCenteredStarName(star.Name.ToUpperInvariant(), position + new Vector2(0, 1), fontSize);
             DrawSectorNameInStar(sector.Name, position, diameter);
             DrawStarAttributes(star, position, diameter);
+            DrawShipMarkers(star.Id, position, diameter, cellSize);
+            if (AvailableGameOriginStarIds.Contains(star.Id))
+            {
+                DrawCircle(position, radius + cellSize * 0.035f, Colors.LightGreen, false, 2, true);
+            }
+
+            if (AvailableGameDestinationStarIds.Contains(star.Id))
+            {
+                DrawCircle(position, radius + cellSize * 0.045f, Colors.Cyan, false, 2, true);
+            }
+
+            if (star.Id == SelectedGameOriginStarId)
+            {
+                DrawCircle(position, radius + cellSize * 0.055f, Colors.Gold, false, 2, true);
+            }
+
+            if (star.Id == SelectedGameDestinationStarId)
+            {
+                DrawCircle(position, radius + cellSize * 0.065f, Colors.Gold, false, 2, true);
+            }
+        }
+    }
+
+    private void DrawShipMarkers(string starId, Vector2 starPosition, float starDiameter, float cellSize)
+    {
+        if (DisplayState == null)
+        {
+            return;
+        }
+
+        var starState = DisplayState.Stars.Find(candidate => candidate.Id == starId);
+        if (starState == null || starState.ShipStacks.Count == 0)
+        {
+            return;
+        }
+
+        var markers = new List<(Color Color, bool RepresentsFiveShips)>();
+        foreach (var stack in starState.ShipStacks)
+        {
+            if (stack.ShipCount <= 0)
+            {
+                continue;
+            }
+
+            var force = DisplayState.Forces.Find(candidate => candidate.Id == stack.ForceId)
+                ?? throw new InvalidOperationException(
+                    $"Ship stack at star '{starId}' references unknown force '{stack.ForceId}'.");
+            var forceColor = ParseColor(force.Color, Colors.White);
+            if (DisplayState.TurnNumber <= 1)
+            {
+                for (var index = 0; index < stack.ShipCount; index++)
+                {
+                    markers.Add((forceColor, false));
+                }
+            }
+            else
+            {
+                var fiveShipMarkers = stack.ShipCount / 5;
+                var singleShipMarkers = stack.ShipCount % 5;
+                for (var index = 0; index < fiveShipMarkers; index++)
+                {
+                    markers.Add((forceColor, true));
+                }
+
+                for (var index = 0; index < singleShipMarkers; index++)
+                {
+                    markers.Add((forceColor, false));
+                }
+            }
+        }
+
+        if (markers.Count == 0)
+        {
+            return;
+        }
+
+        var markerSize = cellSize * ShipMarkerSizeMultiplier;
+        var markerRadius = starDiameter / 2 + markerSize * 0.48f + cellSize * 0.008f;
+        for (var index = 0; index < markers.Count; index++)
+        {
+            var angle = -Mathf.Pi / 2 + Mathf.Tau * index / markers.Count;
+            var radial = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            var markerCenter = starPosition + radial * markerRadius;
+            var marker = markers[index];
+            GamePieceRenderer.DrawShipMarker(
+                this,
+                markerCenter,
+                markerSize,
+                starPosition - markerCenter,
+                marker.Color,
+                marker.RepresentsFiveShips);
         }
     }
 

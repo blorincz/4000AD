@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Game.Engine;
@@ -6,22 +7,53 @@ using Game.Scenarios;
 using Game.ScenarioEditor;
 using Godot;
 
+public sealed record GameSeatLaunchConfiguration(bool IsAi, string StrategyId);
+
 public partial class NewGame : Control
 {
     private const string ScenarioResourcePath = "res://Data/Scenarios/Classic4000AD/scenario.json";
-    private const string VariantId = "variant-3";
-    private const int PlayerCount = 2;
+    private const int AiTurnLimitIncrement = 100;
+    public static string LaunchVariantId { get; set; } = "variant-3";
+    public static int LaunchPlayerCount { get; set; } = 2;
+    public static IReadOnlyList<GameSeatLaunchConfiguration> LaunchSeatConfigurations { get; set; } =
+    [
+        new(false, AiStrategyIds.Random),
+        new(false, AiStrategyIds.Random)
+    ];
 
     private VBoxContainer _layout;
+    private Label _gameTitle;
     private Label _status;
+    private Label _playerStatusSummary;
     private Label _actionPrompt;
     private SpinBox _shipCount;
     private Button _makeJourneyButton;
     private Button _endMoveButton;
+    private Button _saveReplayButton;
+    private Button _continueAiButton;
+    private VBoxContainer _specialActionBar;
+    private HBoxContainer _combatActionRow;
+    private HBoxContainer _surrenderActionRow;
+    private OptionButton _blockedArrivalSelector;
+    private OptionButton _redirectDestinationSelector;
+    private Button _redirectButton;
+    private OptionButton _surrenderJourneySelector;
+    private OptionButton _surrenderDestinationSelector;
+    private Button _placeSurrenderedFleetButton;
     private GalaxyCanvas _board;
     private GameSession _session;
+    private GameReplayRecorder _replayRecorder;
     private DepartureOption _selectedDeparture;
     private DestinationOption _selectedDestination;
+    private bool _replaySaved;
+    private bool _aiTurnScheduled;
+    private bool _aiPaused;
+    private int _aiTurnLimit = AiTurnLimitIncrement;
+    private string _lastSavedReplayPath = string.Empty;
+    private readonly List<string> _blockedJourneyIds = [];
+    private readonly List<string> _redirectDestinationIds = [];
+    private readonly List<string> _surrenderJourneyIds = [];
+    private readonly List<string> _surrenderDestinationIds = [];
 
     public override void _Ready()
     {
@@ -54,14 +86,14 @@ public partial class NewGame : Control
         header.AddThemeConstantOverride("separation", 16);
         _layout.AddChild(header);
 
-        var title = new Label
+        _gameTitle = new Label
         {
-            Text = "Classic 4000 A.D. | 2 Alliance",
+            Text = "4000 A.D.",
             VerticalAlignment = VerticalAlignment.Center,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        title.AddThemeFontSizeOverride("font_size", 20);
-        header.AddChild(title);
+        _gameTitle.AddThemeFontSizeOverride("font_size", 20);
+        header.AddChild(_gameTitle);
 
         _status = new Label
         {
@@ -77,6 +109,36 @@ public partial class NewGame : Control
         };
         mainMenuButton.Pressed += OpenMainMenu;
         header.AddChild(mainMenuButton);
+
+        _saveReplayButton = new Button
+        {
+            Text = "Save Replay",
+            CustomMinimumSize = new Vector2(120, 40)
+        };
+        _saveReplayButton.Pressed += SaveReplay;
+        header.AddChild(_saveReplayButton);
+
+        _continueAiButton = new Button
+        {
+            Text = $"Continue AI ({AiTurnLimitIncrement} turns)",
+            CustomMinimumSize = new Vector2(190, 40),
+            Visible = false
+        };
+        _continueAiButton.Pressed += ContinueAiGame;
+        header.AddChild(_continueAiButton);
+
+        var playerStatusRow = new HBoxContainer
+        {
+            CustomMinimumSize = new Vector2(0, 40)
+        };
+        _layout.AddChild(playerStatusRow);
+        _playerStatusSummary = new Label
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        playerStatusRow.AddChild(_playerStatusSummary);
 
         var actionBar = new HBoxContainer
         {
@@ -130,6 +192,55 @@ public partial class NewGame : Control
         };
         _endMoveButton.Pressed += EndMove;
         actionBar.AddChild(_endMoveButton);
+
+        _specialActionBar = new VBoxContainer
+        {
+            Visible = false
+        };
+        _specialActionBar.AddThemeConstantOverride("separation", 4);
+        _layout.AddChild(_specialActionBar);
+
+        _combatActionRow = new HBoxContainer();
+        _combatActionRow.AddThemeConstantOverride("separation", 8);
+        _specialActionBar.AddChild(_combatActionRow);
+        _combatActionRow.AddChild(new Label
+        {
+            Text = "Tied arrival",
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _blockedArrivalSelector = new OptionButton { CustomMinimumSize = new Vector2(180, 40) };
+        _blockedArrivalSelector.ItemSelected += index => PopulateRedirectDestinations((int)index);
+        _combatActionRow.AddChild(_blockedArrivalSelector);
+        _redirectDestinationSelector = new OptionButton { CustomMinimumSize = new Vector2(180, 40) };
+        _combatActionRow.AddChild(_redirectDestinationSelector);
+        _redirectButton = new Button
+        {
+            Text = "Redirect",
+            CustomMinimumSize = new Vector2(110, 40)
+        };
+        _redirectButton.Pressed += RedirectTiedArrival;
+        _combatActionRow.AddChild(_redirectButton);
+
+        _surrenderActionRow = new HBoxContainer();
+        _surrenderActionRow.AddThemeConstantOverride("separation", 8);
+        _specialActionBar.AddChild(_surrenderActionRow);
+        _surrenderActionRow.AddChild(new Label
+        {
+            Text = "Surrender fleet",
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _surrenderJourneySelector = new OptionButton { CustomMinimumSize = new Vector2(150, 40) };
+        _surrenderJourneySelector.ItemSelected += index => PopulateSurrenderDestinations((int)index);
+        _surrenderActionRow.AddChild(_surrenderJourneySelector);
+        _surrenderDestinationSelector = new OptionButton { CustomMinimumSize = new Vector2(150, 40) };
+        _surrenderActionRow.AddChild(_surrenderDestinationSelector);
+        _placeSurrenderedFleetButton = new Button
+        {
+            Text = "Place",
+            CustomMinimumSize = new Vector2(90, 40)
+        };
+        _placeSurrenderedFleetButton.Pressed += PlaceSurrenderedFleet;
+        _surrenderActionRow.AddChild(_placeSurrenderedFleetButton);
     }
 
     private void LoadDefaultGame()
@@ -138,8 +249,23 @@ public partial class NewGame : Control
             ProjectSettings.GlobalizePath(ScenarioResourcePath));
         var initialState = new GameSetupService().CreateNewGame(
             scenarioData,
-            VariantId,
-            PlayerCount);
+            LaunchVariantId,
+            LaunchPlayerCount);
+        if (LaunchSeatConfigurations.Count != initialState.Seats.Count)
+        {
+            throw new InvalidOperationException(
+                "The selected game does not have a control setting for every player.");
+        }
+
+        for (var index = 0; index < initialState.Seats.Count; index++)
+        {
+            var seat = initialState.Seats[index];
+            var configuration = LaunchSeatConfigurations[index];
+            seat.IsAi = configuration.IsAi;
+            seat.StrategyId = configuration.IsAi
+                ? configuration.StrategyId
+                : string.Empty;
+        }
 
         var boardImagePath = $"res://Data/Scenarios/Classic4000AD/{scenarioData.Theme.BoardImage}";
         var backgroundTexture = ResourceLoader.Load<Texture2D>(boardImagePath);
@@ -150,6 +276,10 @@ public partial class NewGame : Control
 
         _session = new GameSession(scenarioData, initialState);
         _session.Start();
+        _gameTitle.Text =
+            $"{scenarioData.Scenario.Name} | {_session.State.VariantName} | {_session.State.PlayerCount} players";
+        _replayRecorder = new GameReplayRecorder(_session.State);
+        SaveReplayIfFinished();
 
         _board = new GalaxyCanvas
         {
@@ -165,11 +295,15 @@ public partial class NewGame : Control
         _layout.AddChild(_board);
 
         RefreshInteractionState();
+        ScheduleConfiguredAiTurn();
     }
 
     private void OnStarSelected(string starId)
     {
-        if (_session == null || !_session.IsRunning || _session.State.PhaseId != "movement")
+        if (_session == null
+            || !_session.IsRunning
+            || _session.State.PhaseId != "movement"
+            || IsCurrentSeatAi())
         {
             return;
         }
@@ -229,12 +363,18 @@ public partial class NewGame : Control
         {
             var previousEventCount = _session.State.Events.Count;
             var shipCount = (int)Math.Round(_shipCount.Value);
+            var forceName = _session.State.Forces
+                .Find(force => force.Id == _selectedDeparture.ForceId)?.Name ?? "The force";
+            var originName = _selectedDeparture.OriginStarName;
+            var destinationName = _selectedDestination.StarName;
             _session.Depart(_selectedDeparture, _selectedDestination.StarId, shipCount);
-            var reinforcementMessage = GetReinforcementMessage(previousEventCount);
+            CaptureReplayAction($"{forceName} sends {shipCount} ships from {originName} to {destinationName}");
+            ScheduleConfiguredAiTurn();
+            var actionMessage = GetActionFeedback(previousEventCount);
             ClearSelection();
             _board.DisplayState = _session.State;
             _board.QueueRedraw();
-            RefreshInteractionState(reinforcementMessage
+            RefreshInteractionState(actionMessage
                 ?? (_session.IsRunning
                     ? $"Journey made. {_session.CurrentTurnLabel}"
                     : "Journey made; no active movement remains."));
@@ -261,12 +401,16 @@ public partial class NewGame : Control
         try
         {
             var previousEventCount = _session.State.Events.Count;
+            var forceName = _session.State.Forces
+                .Find(force => force.Id == _session.State.CurrentForceId)?.Name ?? "The force";
             _session.FinishCurrentForceTurn();
-            var reinforcementMessage = GetReinforcementMessage(previousEventCount);
+            CaptureReplayAction($"{forceName} ends its movement step");
+            ScheduleConfiguredAiTurn();
+            var actionMessage = GetActionFeedback(previousEventCount);
             ClearSelection();
             _board.DisplayState = _session.State;
             _board.QueueRedraw();
-            RefreshInteractionState(reinforcementMessage
+            RefreshInteractionState(actionMessage
                 ?? (_session.IsRunning
                     ? $"Move ended. {_session.CurrentTurnLabel}"
                     : "Move ended; no active movement remains."));
@@ -285,16 +429,268 @@ public partial class NewGame : Control
         _board.SelectedGameDestinationStarId = string.Empty;
     }
 
-    private string GetReinforcementMessage(int previousEventCount)
+    private void ScheduleConfiguredAiTurn()
+    {
+        if (_aiPaused || _aiTurnScheduled || !_session.IsRunning || !IsCurrentSeatAi())
+        {
+            _continueAiButton.Visible = _aiPaused;
+            return;
+        }
+
+        if (_session.State.TurnNumber > _aiTurnLimit)
+        {
+            _aiPaused = true;
+            _continueAiButton.Visible = true;
+            RefreshInteractionState($"AI paused at turn {_aiTurnLimit}; continue to run another " +
+                                     $"{AiTurnLimitIncrement} turns.");
+            return;
+        }
+
+        _aiTurnScheduled = true;
+        CallDeferred(nameof(PlayOneConfiguredAiAction));
+    }
+
+    private void PlayOneConfiguredAiAction()
+    {
+        _aiTurnScheduled = false;
+        if (!_session.IsRunning || !IsCurrentSeatAi() || _aiPaused)
+        {
+            RefreshInteractionState();
+            return;
+        }
+
+        var previousEventCount = _session.State.Events.Count;
+        try
+        {
+            var move = new AiPlayerController().PlayOneAction(_session);
+            CaptureReplayAction($"AI ({move.StrategyId}) {move.Description}");
+            _board.DisplayState = _session.State;
+            _board.QueueRedraw();
+            RefreshInteractionState(GetActionFeedback(previousEventCount) ?? move.Description);
+            ScheduleConfiguredAiTurn();
+        }
+        catch (GameActionException exception)
+        {
+            RefreshInteractionState(exception.Message);
+        }
+    }
+
+    private void ContinueAiGame()
+    {
+        _aiTurnLimit += AiTurnLimitIncrement;
+        _aiPaused = false;
+        _continueAiButton.Visible = false;
+        ScheduleConfiguredAiTurn();
+        RefreshInteractionState($"AI continues through turn {_aiTurnLimit}.");
+    }
+
+    private void CaptureReplayAction(string action)
+    {
+        _replayRecorder?.Capture(_session.State, action);
+        SaveReplayIfFinished();
+    }
+
+    private void SaveReplayIfFinished()
+    {
+        if (_session?.IsRunning != false || _replaySaved)
+        {
+            return;
+        }
+
+        SaveReplayToDisk();
+    }
+
+    private void SaveReplay()
+    {
+        if (_session == null)
+        {
+            return;
+        }
+
+        SaveReplayToDisk();
+        var savedPath = _lastSavedReplayPath;
+        RefreshInteractionState(
+            string.IsNullOrEmpty(savedPath)
+                ? "Replay could not be saved."
+                : $"Replay saved: {Path.GetFileName(savedPath)}");
+        _lastSavedReplayPath = string.Empty;
+    }
+
+    private void SaveReplayToDisk()
+    {
+        if (_replayRecorder == null)
+        {
+            return;
+        }
+
+        var state = _session.State;
+        _replayRecorder.SetStopReason(state.PhaseId switch
+        {
+            "completed" => state.ResultMessage,
+            "stalled" => "Game stalled: no legal departures or advancing warp journeys remain.",
+            _ => $"Saved at turn {state.TurnNumber}."
+        });
+        var directory = ProjectSettings.GlobalizePath("user://Replays");
+        var fileName = $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{state.VariantId}.json";
+        try
+        {
+            _lastSavedReplayPath = _replayRecorder.Save(Path.Combine(directory, fileName));
+            _replaySaved = !_session.IsRunning;
+            GD.Print($"Replay saved to {_lastSavedReplayPath}");
+        }
+        catch (IOException exception)
+        {
+            _lastSavedReplayPath = string.Empty;
+            _actionPrompt.Text = $"Could not save replay: {exception.Message}";
+            GD.PushError($"Could not save replay: {exception}");
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            _lastSavedReplayPath = string.Empty;
+            _actionPrompt.Text = $"Could not save replay: {exception.Message}";
+            GD.PushError($"Could not save replay: {exception}");
+        }
+    }
+
+    private bool IsCurrentSeatAi()
+    {
+        var seatNumber = _session?.State.CurrentSeatNumber;
+        return seatNumber.HasValue
+            && _session.State.Seats.Find(seat => seat.SeatNumber == seatNumber.Value)?.IsAi == true;
+    }
+
+    private string GetActionFeedback(int previousEventCount)
     {
         var messages = _session.State.Events
             .Skip(previousEventCount)
-            .Where(gameEvent => gameEvent.Type == "reinforcements-awarded")
+            .Where(gameEvent => gameEvent.Type is
+                "departed"
+                or "travel"
+                or "force-turn-finished"
+                or "arrived"
+                or "arrival-waiting"
+                or "combat-attacker-wins"
+                or "combat-tie"
+                or "combat-attacker-destroyed"
+                or "arrival-redirected"
+                or "reinforcements-awarded"
+                or "home-star-lost"
+                or "home-star-regained"
+                or "force-eliminated"
+                or "eliminated-fleet-surrendered"
+                or "game-won")
             .Select(gameEvent => gameEvent.Message)
+            .TakeLast(6)
             .ToList();
-        return messages.Count == 0
-            ? null
-            : $"Turn {_session.State.TurnNumber} reinforcements: {string.Join(" ", messages)}";
+        if (_session.State.PhaseId == "completed")
+        {
+            messages.Add(_session.State.ResultMessage);
+        }
+
+        if (!string.IsNullOrEmpty(_lastSavedReplayPath))
+        {
+            messages.Add($"Replay saved: {Path.GetFileName(_lastSavedReplayPath)}.");
+            _lastSavedReplayPath = string.Empty;
+        }
+
+        return messages.Count == 0 ? null : string.Join(" ", messages);
+    }
+
+    private void PopulateRedirectDestinations(int journeyIndex)
+    {
+        _redirectDestinationSelector.Clear();
+        _redirectDestinationIds.Clear();
+        if (journeyIndex < 0 || journeyIndex >= _blockedJourneyIds.Count)
+        {
+            return;
+        }
+
+        var journeyId = _blockedJourneyIds[journeyIndex];
+        foreach (var destination in _session.GetBlockedArrivalAlternatives(journeyId))
+        {
+            _redirectDestinationIds.Add(destination.StarId);
+            _redirectDestinationSelector.AddItem(destination.StarName);
+        }
+
+        _redirectButton.Disabled = _redirectDestinationIds.Count == 0;
+    }
+
+    private void RedirectTiedArrival()
+    {
+        var journeyIndex = (int)_blockedArrivalSelector.Selected;
+        var destinationIndex = (int)_redirectDestinationSelector.Selected;
+        if (journeyIndex < 0 || journeyIndex >= _blockedJourneyIds.Count
+            || destinationIndex < 0 || destinationIndex >= _redirectDestinationIds.Count)
+        {
+            return;
+        }
+
+        var previousEventCount = _session.State.Events.Count;
+        try
+        {
+            _session.RedirectBlockedArrival(
+                _blockedJourneyIds[journeyIndex],
+                _redirectDestinationIds[destinationIndex]);
+            CaptureReplayAction(
+                $"Redirects tied arrival {_blockedJourneyIds[journeyIndex]} to " +
+                $"{_redirectDestinationSelector.GetItemText(destinationIndex)}");
+            ScheduleConfiguredAiTurn();
+            _board.DisplayState = _session.State;
+            _board.QueueRedraw();
+            RefreshInteractionState(GetActionFeedback(previousEventCount));
+        }
+        catch (GameActionException exception)
+        {
+            RefreshInteractionState(exception.Message);
+        }
+    }
+
+    private void PopulateSurrenderDestinations(int journeyIndex)
+    {
+        _surrenderDestinationSelector.Clear();
+        _surrenderDestinationIds.Clear();
+        if (journeyIndex < 0 || journeyIndex >= _surrenderJourneyIds.Count)
+        {
+            return;
+        }
+
+        foreach (var destination in _session.GetSurrenderDestinations())
+        {
+            _surrenderDestinationIds.Add(destination.StarId);
+            _surrenderDestinationSelector.AddItem(destination.StarName);
+        }
+
+        _placeSurrenderedFleetButton.Disabled = _surrenderDestinationIds.Count == 0;
+    }
+
+    private void PlaceSurrenderedFleet()
+    {
+        var journeyIndex = (int)_surrenderJourneySelector.Selected;
+        var destinationIndex = (int)_surrenderDestinationSelector.Selected;
+        if (journeyIndex < 0 || journeyIndex >= _surrenderJourneyIds.Count
+            || destinationIndex < 0 || destinationIndex >= _surrenderDestinationIds.Count)
+        {
+            return;
+        }
+
+        var previousEventCount = _session.State.Events.Count;
+        try
+        {
+            _session.PlaceSurrenderedJourney(
+                _surrenderJourneyIds[journeyIndex],
+                _surrenderDestinationIds[destinationIndex]);
+            CaptureReplayAction(
+                $"Places surrendered fleet {_surrenderJourneyIds[journeyIndex]} at " +
+                $"{_surrenderDestinationSelector.GetItemText(destinationIndex)}");
+            ScheduleConfiguredAiTurn();
+            _board.DisplayState = _session.State;
+            _board.QueueRedraw();
+            RefreshInteractionState(GetActionFeedback(previousEventCount));
+        }
+        catch (GameActionException exception)
+        {
+            RefreshInteractionState(exception.Message);
+        }
     }
 
     private void RefreshInteractionState(string message = null)
@@ -304,11 +700,17 @@ public partial class NewGame : Control
             return;
         }
 
-        _status.Text = _session.IsRunning
-            ? _session.CurrentTurnLabel
-            : $"Turn {_session.State.TurnNumber} | {_session.State.PhaseId}";
+        _status.Text = _session.State.PhaseId == "completed"
+            ? $"{_session.State.WinnerName} wins"
+            : _session.IsRunning
+                ? _session.CurrentTurnLabel
+                : $"Turn {_session.State.TurnNumber} | {_session.State.PhaseId}";
+        UpdatePlayerStatusSummary();
 
-        var canMove = _session.IsRunning && _session.State.PhaseId == "movement";
+        var isSurrenderPlacement = _session.State.PhaseId == "surrender-placement";
+        var canMove = _session.IsRunning
+            && _session.State.PhaseId == "movement"
+            && !IsCurrentSeatAi();
         var hasBlockedArrival = canMove && _session.GetCombatBlockedArrivals().Count > 0;
         _endMoveButton.Disabled = !canMove || hasBlockedArrival;
         _shipCount.Editable = canMove && _selectedDeparture != null;
@@ -316,6 +718,7 @@ public partial class NewGame : Control
             || _selectedDeparture == null
             || _selectedDestination == null
             || _shipCount.Value < 1;
+        RefreshSpecialActionControls(hasBlockedArrival, isSurrenderPlacement);
 
         if (_board != null)
         {
@@ -341,15 +744,101 @@ public partial class NewGame : Control
         }
 
         _actionPrompt.Text = message
-            ?? (!canMove
-                ? "Movement is not available in the current phase."
-                : _selectedDeparture == null
-                    ? "Select an origin star, then a destination."
-                    : _selectedDestination == null
-                        ? $"Select a destination from {_selectedDeparture.OriginStarName} and choose the ship count in either order."
-                        : _shipCount.Value < 1
-                            ? "Choose at least one ship to make the journey."
-                            : "Choose the ship count and make the journey.");
+            ?? (_session.State.PhaseId == "completed"
+                ? _session.State.ResultMessage
+                : hasBlockedArrival
+                    ? "The arrival is tied. Redirect it to another star in the same sector."
+                    : isSurrenderPlacement
+                        ? "Place each surrendered fleet at a star."
+                        : !canMove
+                            ? "Movement is not available in the current phase."
+                            : _selectedDeparture == null
+                                ? "Select an origin star, then a destination."
+                                : _selectedDestination == null
+                                    ? $"Select a destination from {_selectedDeparture.OriginStarName} and choose the ship count in either order."
+                                    : _shipCount.Value < 1
+                                        ? "Choose at least one ship to make the journey."
+                                        : "Choose the ship count and make the journey.");
+    }
+
+    private void UpdatePlayerStatusSummary()
+    {
+        var summaries = new List<string>();
+        foreach (var seat in _session.State.Seats)
+        {
+            var forces = _session.State.Forces
+                .Where(force => seat.ForceIds.Contains(force.Id, StringComparer.Ordinal))
+                .ToList();
+            var activeForceCount = forces.Count(force => !force.IsEliminated);
+            var strategyId = string.IsNullOrWhiteSpace(seat.StrategyId)
+                ? AiStrategyIds.Random
+                : seat.StrategyId;
+            var playerType = seat.IsAi
+                ? $"AI: {char.ToUpperInvariant(strategyId[0])}{strategyId[1..]}"
+                : "Human";
+            var status = activeForceCount == 0
+                ? "Eliminated"
+                : activeForceCount < forces.Count
+                    ? $"{activeForceCount}/{forces.Count} forces active"
+                    : "Active";
+            var eliminationDueTurn = forces
+                .Where(force => !force.IsEliminated && force.EliminationDueTurnNumber.HasValue)
+                .Select(force => force.EliminationDueTurnNumber.Value)
+                .OrderBy(turn => turn)
+                .FirstOrDefault();
+            if (eliminationDueTurn > 0)
+            {
+                status += $" — Home Star lost; regain by turn {eliminationDueTurn}";
+            }
+
+            summaries.Add($"{seat.PlayerName} ({playerType}): {status}");
+        }
+
+        _playerStatusSummary.Text = string.Join("    |    ", summaries);
+    }
+
+    private void RefreshSpecialActionControls(bool hasBlockedArrival, bool isSurrenderPlacement)
+    {
+        var showCombat = hasBlockedArrival;
+        var showSurrender = isSurrenderPlacement && !IsCurrentSeatAi();
+        _specialActionBar.Visible = showCombat || showSurrender;
+        _combatActionRow.Visible = showCombat;
+        _surrenderActionRow.Visible = showSurrender;
+
+        if (showCombat)
+        {
+            _blockedJourneyIds.Clear();
+            _blockedArrivalSelector.Clear();
+            foreach (var arrival in _session.GetCombatBlockedArrivals())
+            {
+                _blockedJourneyIds.Add(arrival.JourneyId);
+                _blockedArrivalSelector.AddItem($"{arrival.DestinationStarName} ({arrival.JourneyId})");
+            }
+
+            if (_blockedJourneyIds.Count > 0)
+            {
+                _blockedArrivalSelector.Selected = 0;
+                PopulateRedirectDestinations(0);
+            }
+        }
+
+        if (showSurrender)
+        {
+            _surrenderJourneyIds.Clear();
+            _surrenderJourneySelector.Clear();
+            foreach (var journey in _session.GetPendingSurrenderJourneys())
+            {
+                _surrenderJourneyIds.Add(journey.JourneyId);
+                _surrenderJourneySelector.AddItem(
+                    $"{journey.DestinationStarName} ({journey.ShipCount} ships)");
+            }
+
+            if (_surrenderJourneyIds.Count > 0)
+            {
+                _surrenderJourneySelector.Selected = 0;
+                PopulateSurrenderDestinations(0);
+            }
+        }
     }
 
     private void OpenMainMenu()

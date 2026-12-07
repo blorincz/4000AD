@@ -4,6 +4,18 @@ public sealed record AiMove(string StrategyId, string Description);
 
 public sealed class AiPlayerController
 {
+    private readonly Random _random;
+
+    public AiPlayerController()
+        : this(Random.Shared)
+    {
+    }
+
+    public AiPlayerController(Random random)
+    {
+        _random = random ?? throw new ArgumentNullException(nameof(random));
+    }
+
     public AiMove PlayOneAction(GameSession session)
     {
         var state = session.State;
@@ -17,7 +29,7 @@ public sealed class AiPlayerController
         }
 
         var strategyId = string.IsNullOrWhiteSpace(seat.StrategyId)
-            ? AiStrategyIds.Balanced
+            ? AiStrategyIds.Random
             : seat.StrategyId.ToLowerInvariant();
         if (!AiStrategyIds.IsValid(strategyId))
         {
@@ -62,25 +74,39 @@ public sealed class AiPlayerController
         return new AiMove(strategyId, $"finishes {force.Name}'s movement");
     }
 
-    private static AiMove PlaceSurrenderedFleet(GameSession session, string strategyId)
+    private AiMove PlaceSurrenderedFleet(GameSession session, string strategyId)
     {
         var journey = session.GetPendingSurrenderJourneys().FirstOrDefault()
             ?? throw new GameActionException("There is no eliminated fleet awaiting placement.");
         var destinations = session.GetSurrenderDestinations();
         var destination = destinations
-            .OrderByDescending(option =>
-                ScoreDestination(session.State, null, strategyId, option.StarId, journey.ShipCount))
-            .ThenBy(option => option.StarName, StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault()
-            ?? throw new GameActionException("There are no stars available for surrender placement.");
+            .OrderBy(option => option.StarName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (destination.Count == 0)
+        {
+            throw new GameActionException("There are no stars available for surrender placement.");
+        }
 
-        session.PlaceSurrenderedJourney(journey.JourneyId, destination.StarId);
+        var selectedDestination = strategyId == AiStrategyIds.Random
+            ? destination[_random.Next(destination.Count)]
+            : destination
+                .OrderByDescending(option =>
+                    ScoreDestination(
+                        session.State,
+                        null,
+                        strategyId,
+                        option.StarId,
+                        journey.ShipCount,
+                        option.TravelTimeTurns))
+                .First();
+
+        session.PlaceSurrenderedJourney(journey.JourneyId, selectedDestination.StarId);
         return new AiMove(
             strategyId,
-            $"places surrendered fleet {journey.JourneyId} at {destination.StarName}");
+            $"places surrendered fleet {journey.JourneyId} at {selectedDestination.StarName}");
     }
 
-    private static DestinationOption? ChooseSafeRedirect(
+    private DestinationOption? ChooseSafeRedirect(
         GameSession session,
         GameForceState force,
         string strategyId,
@@ -89,16 +115,31 @@ public sealed class AiPlayerController
         var journey = session.State.WarpJourneys.Find(candidate => candidate.Id == journeyId)
             ?? throw new GameActionException($"Unknown warp journey '{journeyId}'.");
         var shipCount = journey.ShipStacks.Sum(stack => stack.ShipCount);
-        return session.GetBlockedArrivalAlternatives(journeyId)
+        var safeAlternatives = session.GetBlockedArrivalAlternatives(journeyId)
             .Where(option => GetOpposingShips(session.State, option.StarId, force) < shipCount)
+            .ToList();
+        if (strategyId == AiStrategyIds.Random)
+        {
+            return safeAlternatives.Count == 0
+                ? null
+                : safeAlternatives[_random.Next(safeAlternatives.Count)];
+        }
+
+        return safeAlternatives
             .OrderByDescending(option =>
-                ScoreDestination(session.State, force, strategyId, option.StarId, shipCount))
+                ScoreDestination(
+                    session.State,
+                    force,
+                    strategyId,
+                    option.StarId,
+                    shipCount,
+                    option.TravelTimeTurns))
             .ThenBy(option => option.TravelTimeTurns)
             .ThenBy(option => option.StarName, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
     }
 
-    private static DepartureChoice? ChooseDeparture(
+    private DepartureChoice? ChooseDeparture(
         GameSession session,
         GameForceState force,
         string strategyId)
@@ -114,9 +155,13 @@ public sealed class AiPlayerController
                     continue;
                 }
 
-                var shipCount = opposingShips > 0
-                    ? opposingShips + 1
-                    : GetShipsToSend(session.State, force, departure, destination, strategyId);
+                var shipCount = GetShipsToSend(
+                    session.State,
+                    force,
+                    departure,
+                    destination,
+                    strategyId,
+                    opposingShips);
                 if (shipCount > departure.ShipsAvailable)
                 {
                     continue;
@@ -127,7 +172,16 @@ public sealed class AiPlayerController
                     force,
                     strategyId,
                     destination.StarId,
-                    shipCount);
+                    shipCount,
+                    destination.TravelTimeTurns);
+                score -= destination.TravelTimeTurns * 2;
+                score += ScoreHomeDefense(
+                    session.State,
+                    force,
+                    departure,
+                    destination,
+                    shipCount,
+                    strategyId);
                 if (opposingShips == 0
                     && session.State.Stars.Find(star => star.Id == destination.StarId) is { } target
                     && target.ShipStacks.Any(stack =>
@@ -149,6 +203,20 @@ public sealed class AiPlayerController
             }
         }
 
+        if (strategyId == AiStrategyIds.Random)
+        {
+            if (choices.Count == 0)
+            {
+                return null;
+            }
+
+            var bestScore = choices.Max(choice => choice.Score);
+            var prioritizedChoices = choices
+                .Where(choice => choice.Score >= bestScore - 12)
+                .ToList();
+            return prioritizedChoices[_random.Next(prioritizedChoices.Count)];
+        }
+
         return choices
             .OrderByDescending(choice => choice.Score)
             .ThenBy(choice => choice.Destination.TravelTimeTurns)
@@ -157,32 +225,38 @@ public sealed class AiPlayerController
             .FirstOrDefault();
     }
 
-    private static int GetShipsToSend(
+    private int GetShipsToSend(
         GameState state,
         GameForceState force,
         DepartureOption departure,
         DestinationOption destination,
-        string strategyId)
+        string strategyId,
+        int opposingShips)
     {
         var isHomeOrigin = state.Stars.Find(star => star.Id == departure.OriginStarId)?.HomeForceId == force.Id;
         var reserve = isHomeOrigin
-            ? strategyId switch
-            {
-                AiStrategyIds.Aggressive => 2,
-                AiStrategyIds.Defensive => 8,
-                AiStrategyIds.Expansionist => 5,
-                _ => 4
-            }
+            ? GetHomeReserve(state, force, departure, strategyId)
             : 1;
         var availableAfterReserve = Math.Max(1, departure.ShipsAvailable - reserve);
 
+        if (IsEnemyHome(state, destination.StarId, force))
+        {
+            return Math.Max(opposingShips + 1, availableAfterReserve);
+        }
+
+        if (opposingShips > 0)
+        {
+            return opposingShips + 1;
+        }
+
+        if (strategyId == AiStrategyIds.Random)
+        {
+            return _random.Next(1, availableAfterReserve + 1);
+        }
+
         return strategyId switch
         {
-            AiStrategyIds.Aggressive when IsEnemyHome(state, destination.StarId, force) =>
-                availableAfterReserve,
             AiStrategyIds.Defensive => Math.Min(2, availableAfterReserve),
-            AiStrategyIds.Balanced when IsEnemyHome(state, destination.StarId, force) =>
-                Math.Min(3, availableAfterReserve),
             _ => 1
         };
     }
@@ -192,7 +266,8 @@ public sealed class AiPlayerController
         GameForceState? force,
         string strategyId,
         string starId,
-        int shipCount)
+        int shipCount,
+        int travelTimeTurns)
     {
         var star = state.Stars.Find(candidate => candidate.Id == starId);
         if (star == null)
@@ -201,6 +276,7 @@ public sealed class AiPlayerController
         }
 
         var value = 0;
+        var strategy = GetStrategyProfile(strategyId);
         var isOwnHome = force != null && star.HomeForceId == force.Id;
         var isEnemyHome = force != null && IsEnemyHome(state, star.Id, force);
         var opposingShips = force == null ? 0 : GetOpposingShips(state, star.Id, force);
@@ -213,6 +289,13 @@ public sealed class AiPlayerController
         value += star.HasPopulation ? 12 : 0;
         value += star.HasResources ? 12 : 0;
         value += star.IsHomeStar ? 8 : 0;
+        if (force != null)
+        {
+            var reinforcementGain = GetReinforcementGain(state, force, star);
+            var planningCycles = Math.Clamp(4 - travelTimeTurns, 1, 3);
+            value += reinforcementGain * strategy.ReinforcementValue * planningCycles;
+        }
+
         if (opposingShips > 0)
         {
             value += strategyId switch
@@ -226,20 +309,16 @@ public sealed class AiPlayerController
 
         if (isEnemyHome)
         {
-            value += strategyId switch
-            {
-                AiStrategyIds.Aggressive => 70,
-                AiStrategyIds.Defensive => 15,
-                AiStrategyIds.Expansionist => 24,
-                _ => 45
-            };
+            value += strategy.EnemyHomeAttackBonus;
         }
 
-        if (isOwnHome)
+        if (isOwnHome && opposingShips > 0)
         {
-            value += opposingShips > 0 || alliedShips == 0
-                ? 75
-                : 12;
+            value += strategy.HomeRecoveryBonus;
+        }
+        else if (isEnemyHome && alliedShips > 0 && opposingShips == 0)
+        {
+            value -= 300;
         }
         else if (alliedShips > 0 && opposingShips == 0)
         {
@@ -252,11 +331,232 @@ public sealed class AiPlayerController
         }
         else
         {
-            value -= Math.Max(0, shipCount - 1) / 3;
+            value -= Math.Max(0, shipCount - 1) / (isEnemyHome ? 20 : 3);
         }
 
         return value;
     }
+
+    private static int ScoreHomeDefense(
+        GameState state,
+        GameForceState force,
+        DepartureOption departure,
+        DestinationOption destination,
+        int shipCount,
+        string strategyId)
+    {
+        var homeStar = state.Stars.Find(star => star.Id == force.HomeStarId);
+        if (homeStar == null)
+        {
+            return 0;
+        }
+
+        var strategy = GetStrategyProfile(strategyId);
+        var friendlyShips = GetAlliedShipsAt(state, homeStar.Id, force);
+        if (departure.OriginStarId == homeStar.Id)
+        {
+            friendlyShips -= shipCount;
+        }
+
+        if (destination.StarId == homeStar.Id && destination.TravelTimeTurns <= 2)
+        {
+            friendlyShips += shipCount;
+        }
+
+        var stationedOpponents = GetOpposingShips(state, homeStar.Id, force);
+        var incomingOpponents = GetIncomingShips(state, homeStar.Id, force, allied: false);
+        if (destination.StarId == homeStar.Id && shipCount > stationedOpponents)
+        {
+            stationedOpponents = 0;
+        }
+
+        var expectedDefenders = Math.Max(0, friendlyShips)
+            + GetIncomingShips(state, homeStar.Id, force, allied: true)
+            + GetUpcomingReinforcements(state, force);
+        var expectedThreat = stationedOpponents + incomingOpponents;
+        var requiredDefenders = Math.Max(strategy.MinimumHomeGarrison, expectedThreat + 1);
+        var deficit = Math.Max(0, requiredDefenders - expectedDefenders);
+        return -deficit * strategy.HomeDefenseWeight;
+    }
+
+    private static int GetHomeReserve(
+        GameState state,
+        GameForceState force,
+        DepartureOption departure,
+        string strategyId)
+    {
+        var homeStar = state.Stars.Find(star => star.Id == force.HomeStarId);
+        if (homeStar == null)
+        {
+            return 1;
+        }
+
+        var strategy = GetStrategyProfile(strategyId);
+        var alliedShipsAtHome = GetAlliedShipsAt(state, homeStar.Id, force);
+        var shipsFromOtherAllies = Math.Max(0, alliedShipsAtHome - departure.ShipsAvailable);
+        var incomingAllies = GetIncomingShips(state, homeStar.Id, force, allied: true);
+        var upcomingReinforcements = GetUpcomingReinforcements(state, force);
+        var enemyShips = GetOpposingShips(state, homeStar.Id, force)
+            + GetIncomingShips(state, homeStar.Id, force, allied: false);
+        var requiredDefenders = Math.Max(strategy.MinimumHomeGarrison, enemyShips + 1);
+        var support = shipsFromOtherAllies + incomingAllies + upcomingReinforcements;
+        return Math.Clamp(
+            requiredDefenders - support,
+            0,
+            Math.Max(0, departure.ShipsAvailable - 1));
+    }
+
+    private static int GetUpcomingReinforcements(GameState state, GameForceState force)
+    {
+        if (state.TurnNumber <= 0)
+        {
+            return 0;
+        }
+
+        var homeStar = state.Stars.Find(star => star.Id == force.HomeStarId);
+        if (homeStar == null || !IsHomeStarHeld(state, force, homeStar))
+        {
+            return 0;
+        }
+
+        var turnsUntilNextAward = state.TurnNumber % 2 == 0 ? 2 : 1;
+        var earliestEnemyArrival = state.WarpJourneys
+            .Where(journey =>
+                journey.DestinationStarId == homeStar.Id
+                && !IsAllied(FindForce(state, journey.OwnerForceId), force))
+            .Select(journey => journey.TravelTimeTurns - journey.HyperspaceLevel)
+            .DefaultIfEmpty(int.MaxValue)
+            .Min();
+        return earliestEnemyArrival <= turnsUntilNextAward
+            ? 0
+            : GetReinforcementIncome(state, force);
+    }
+
+    private static int GetIncomingShips(
+        GameState state,
+        string destinationStarId,
+        GameForceState force,
+        bool allied)
+    {
+        return state.WarpJourneys
+            .Where(journey =>
+            {
+                if (journey.DestinationStarId != destinationStarId
+                    || journey.TravelTimeTurns - journey.HyperspaceLevel > 2)
+                {
+                    return false;
+                }
+
+                var owner = FindForce(state, journey.OwnerForceId);
+                return !owner.IsEliminated && IsAllied(owner, force) == allied;
+            })
+            .Sum(journey => journey.ShipStacks.Sum(stack => stack.ShipCount));
+    }
+
+    private static int GetAlliedShipsAt(GameState state, string starId, GameForceState force)
+    {
+        var star = state.Stars.Find(candidate => candidate.Id == starId);
+        return star?.ShipStacks
+            .Where(stack => stack.ShipCount > 0 && IsAllied(FindForce(state, stack.ForceId), force))
+            .Sum(stack => stack.ShipCount) ?? 0;
+    }
+
+    private static int GetReinforcementGain(GameState state, GameForceState force, GameStarState destination)
+    {
+        var alreadyOccupied = destination.ShipStacks.Any(stack =>
+            stack.ForceId == force.Id && stack.ShipCount > 0);
+        if (alreadyOccupied)
+        {
+            return 0;
+        }
+
+        var currentIncome = GetReinforcementIncome(state, force);
+        var population = 0;
+        var materials = 0;
+        var homeStar = state.Stars.Find(star => star.Id == force.HomeStarId);
+        if (homeStar != null && IsHomeStarHeld(state, force, homeStar))
+        {
+            population++;
+            materials++;
+        }
+
+        foreach (var star in state.Stars)
+        {
+            if (star.Id == force.HomeStarId
+                || !star.ShipStacks.Any(stack => stack.ForceId == force.Id && stack.ShipCount > 0))
+            {
+                continue;
+            }
+
+            population += star.HasPopulation ? 1 : 0;
+            materials += star.HasResources ? 1 : 0;
+        }
+
+        if (destination.Id == force.HomeStarId)
+        {
+            if (homeStar == null || IsHomeStarHeld(state, force, homeStar))
+            {
+                return 0;
+            }
+
+            population++;
+            materials++;
+        }
+        else
+        {
+            population += destination.HasPopulation ? 1 : 0;
+            materials += destination.HasResources ? 1 : 0;
+        }
+
+        return Math.Max(0, Math.Min(population, materials) - currentIncome);
+    }
+
+    private static int GetReinforcementIncome(GameState state, GameForceState force)
+    {
+        var population = 0;
+        var materials = 0;
+        var homeStar = state.Stars.Find(star => star.Id == force.HomeStarId);
+        if (homeStar != null && IsHomeStarHeld(state, force, homeStar))
+        {
+            population++;
+            materials++;
+        }
+
+        foreach (var star in state.Stars)
+        {
+            if (star.Id == force.HomeStarId
+                || !star.ShipStacks.Any(stack => stack.ForceId == force.Id && stack.ShipCount > 0))
+            {
+                continue;
+            }
+
+            population += star.HasPopulation ? 1 : 0;
+            materials += star.HasResources ? 1 : 0;
+        }
+
+        return Math.Min(population, materials);
+    }
+
+    private static bool IsHomeStarHeld(GameState state, GameForceState force, GameStarState homeStar) =>
+        string.IsNullOrWhiteSpace(homeStar.ControllerForceId)
+        || IsAllied(FindForce(state, homeStar.ControllerForceId), force);
+
+    private static AiStrategyProfile GetStrategyProfile(string strategyId) =>
+        strategyId switch
+        {
+            AiStrategyIds.Aggressive => new(1, 6, 8, 150, 500),
+            AiStrategyIds.Defensive => new(8, 38, 18, 400, 300),
+            AiStrategyIds.Expansionist => new(2, 10, 50, 180, 400),
+            AiStrategyIds.Random => new(3, 18, 24, 250, 450),
+            _ => new(4, 24, 30, 300, 375)
+        };
+
+    private sealed record AiStrategyProfile(
+        int MinimumHomeGarrison,
+        int HomeDefenseWeight,
+        int ReinforcementValue,
+        int HomeRecoveryBonus,
+        int EnemyHomeAttackBonus);
 
     private static int GetOpposingShips(GameState state, string starId, GameForceState force)
     {
@@ -278,7 +578,10 @@ public sealed class AiPlayerController
             return false;
         }
 
-        return !IsAllied(FindForce(state, star.HomeForceId), force);
+        var homeForce = FindForce(state, star.HomeForceId);
+        return homeForce.IsActive
+            && !homeForce.IsEliminated
+            && !IsAllied(homeForce, force);
     }
 
     private static bool IsAllied(GameForceState first, GameForceState second)

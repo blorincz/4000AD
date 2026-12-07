@@ -280,6 +280,7 @@ public sealed class GameSessionTests
     }
 
     [Theory]
+    [InlineData(AiStrategyIds.Random)]
     [InlineData(AiStrategyIds.Aggressive)]
     [InlineData(AiStrategyIds.Defensive)]
     [InlineData(AiStrategyIds.Expansionist)]
@@ -297,6 +298,87 @@ public sealed class GameSessionTests
         Assert.Contains(
             session.State.Events,
             gameEvent => gameEvent.Type is "departed" or "force-turn-finished");
+    }
+
+    [Fact]
+    public void AiWithoutASpecifiedStrategyDefaultsToRandom()
+    {
+        var session = CreateSession(sameSectorDestination: false);
+        var seat = session.State.Seats.Find(candidate => candidate.SeatNumber == 1)!;
+        seat.IsAi = true;
+
+        var move = new AiPlayerController().PlayOneAction(session);
+
+        Assert.Equal(AiStrategyIds.Random, move.StrategyId);
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type is "departed" or "force-turn-finished");
+    }
+
+    [Fact]
+    public void RandomAiPrioritizesAnAccessibleEnemyHomeOverRoutineExpansion()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            redStartingShips: 15,
+            blueStartingShips: 4);
+        var seat = session.State.Seats.Find(candidate => candidate.SeatNumber == 1)!;
+        seat.IsAi = true;
+        seat.StrategyId = AiStrategyIds.Random;
+
+        var move = new AiPlayerController(new Random(7)).PlayOneAction(session);
+
+        Assert.Contains("Blue Home", move.Description);
+        var journey = Assert.Single(session.State.WarpJourneys);
+        Assert.Equal("home-blue", journey.DestinationStarId);
+        Assert.True(journey.ShipStacks.Single().ShipCount > 4);
+    }
+
+    [Fact]
+    public void ExpansionistAiValuesStarsThatIncreaseFutureReinforcements()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            redStartingShips: 15,
+            blueStartingShips: 100);
+        var seat = session.State.Seats.Find(candidate => candidate.SeatNumber == 1)!;
+        seat.IsAi = true;
+        seat.StrategyId = AiStrategyIds.Expansionist;
+
+        var move = new AiPlayerController().PlayOneAction(session);
+
+        Assert.Contains("Neutral", move.Description);
+    }
+
+    [Fact]
+    public void RandomAiPrefersAnAlternateLaunchPointWhenHomeIsThreatened()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            initialRedNeutralShips: 8,
+            redStartingShips: 15,
+            blueStartingShips: 4);
+        var seat = session.State.Seats.Find(candidate => candidate.SeatNumber == 1)!;
+        seat.IsAi = true;
+        seat.StrategyId = AiStrategyIds.Random;
+        session.State.WarpJourneys.Add(new WarpJourneyState
+        {
+            Id = "enemy-inbound",
+            OwnerForceId = "force-blue",
+            OriginStarId = "home-blue",
+            DestinationStarId = "home-red",
+            TravelTimeTurns = 3,
+            HyperspaceLevel = 1,
+            LastAdvancedTurnNumber = session.State.TurnNumber,
+            ShipStacks = [new ShipStackState { ForceId = "force-blue", ShipCount = 12 }]
+        });
+
+        var move = new AiPlayerController(new Random(7)).PlayOneAction(session);
+
+        Assert.Contains("from Neutral", move.Description);
+        Assert.Equal(
+            15,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "home-red")!.ShipStacks).ShipCount);
     }
 
     [Fact]
@@ -319,10 +401,19 @@ public sealed class GameSessionTests
 
             Assert.True(result.ActionsTaken > 0);
             Assert.Equal("Turn limit reached.", result.StopReason);
+            Assert.Equal(2, replay.Document.SchemaVersion);
             Assert.True(replay.Document.Frames.Count > 1);
+            Assert.Empty(replay.Document.Frames[0].State.Events);
+            Assert.NotEmpty(replay.Document.Frames[0].Events);
             Assert.Empty(replay.Document.Frames[0].State.WarpJourneys);
             Assert.True(replay.MoveNext());
             Assert.NotEmpty(replay.CurrentFrame.State.WarpJourneys);
+            Assert.Empty(replay.CurrentFrame.State.Events);
+            Assert.NotEmpty(replay.CurrentFrame.Events);
+            Assert.All(
+                replay.CurrentFrame.Events,
+                gameEvent => Assert.True(
+                    gameEvent.Sequence > replay.Document.Frames[0].Events[^1].Sequence));
             Assert.True(replay.MovePrevious());
             Assert.Empty(replay.CurrentFrame.State.WarpJourneys);
         }

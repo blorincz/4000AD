@@ -4,7 +4,7 @@ namespace Game.Engine;
 
 public sealed class GameReplayDocument
 {
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 2;
     public DateTimeOffset CreatedUtc { get; init; } = DateTimeOffset.UtcNow;
     public string ScenarioId { get; init; } = string.Empty;
     public string VariantId { get; init; } = string.Empty;
@@ -17,12 +17,14 @@ public sealed class GameReplayFrame
     public int FrameNumber { get; init; }
     public int TurnNumber { get; init; }
     public string Action { get; init; } = string.Empty;
+    public List<GameEventState> Events { get; init; } = [];
     public GameState State { get; init; } = new();
 }
 
 public sealed class GameReplayRecorder
 {
     private readonly GameReplayDocument _document;
+    private int _lastEventCount;
 
     public GameReplayRecorder(GameState initialState)
     {
@@ -36,12 +38,26 @@ public sealed class GameReplayRecorder
 
     public void Capture(GameState state, string action)
     {
+        var newEvents = state.Events
+            .Skip(_lastEventCount)
+            .Select(gameEvent => new GameEventState
+            {
+                Sequence = gameEvent.Sequence,
+                TurnNumber = gameEvent.TurnNumber,
+                SeatNumber = gameEvent.SeatNumber,
+                ForceId = gameEvent.ForceId,
+                Type = gameEvent.Type,
+                Message = gameEvent.Message
+            })
+            .ToList();
+        _lastEventCount = state.Events.Count;
         _document.Frames.Add(new GameReplayFrame
         {
             FrameNumber = _document.Frames.Count,
             TurnNumber = state.TurnNumber,
             Action = action,
-            State = CloneState(state)
+            Events = newEvents,
+            State = CloneStateWithoutEvents(state)
         });
     }
 
@@ -60,9 +76,32 @@ public sealed class GameReplayRecorder
         return fullPath;
     }
 
-    internal static GameState CloneState(GameState state)
+    private static GameState CloneStateWithoutEvents(GameState state)
     {
-        var json = JsonSerializer.Serialize(state, ReplayJson.Options);
+        var stateWithoutEvents = new GameState
+        {
+            ScenarioId = state.ScenarioId,
+            ScenarioName = state.ScenarioName,
+            VariantId = state.VariantId,
+            VariantName = state.VariantName,
+            PlayerCount = state.PlayerCount,
+            TurnNumber = state.TurnNumber,
+            PhaseId = state.PhaseId,
+            CurrentSeatNumber = state.CurrentSeatNumber,
+            CurrentForceIndex = state.CurrentForceIndex,
+            CurrentForceId = state.CurrentForceId,
+            NextWarpJourneyNumber = state.NextWarpJourneyNumber,
+            PendingEliminationForceId = state.PendingEliminationForceId,
+            WinnerId = state.WinnerId,
+            WinnerName = state.WinnerName,
+            ResultMessage = state.ResultMessage,
+            Seats = state.Seats,
+            Forces = state.Forces,
+            Stars = state.Stars,
+            WarpJourneys = state.WarpJourneys,
+            RulePolicies = state.RulePolicies
+        };
+        var json = JsonSerializer.Serialize(stateWithoutEvents, ReplayJson.Options);
         return JsonSerializer.Deserialize<GameState>(json, ReplayJson.Options)
             ?? throw new InvalidDataException("Could not copy the game state for the replay.");
     }
@@ -84,7 +123,7 @@ public sealed class GameReplayPlayer
         var json = File.ReadAllText(path);
         var document = JsonSerializer.Deserialize<GameReplayDocument>(json, ReplayJson.Options)
             ?? throw new InvalidDataException($"Replay '{path}' is empty or invalid.");
-        if (document.SchemaVersion != 1)
+        if (document.SchemaVersion is not 1 and not 2)
         {
             throw new InvalidDataException(
                 $"Replay schema version {document.SchemaVersion} is not supported.");

@@ -2,6 +2,7 @@ namespace Game.Engine;
 
 public static class AiStrategyIds
 {
+    public const string Random = "random";
     public const string Aggressive = "aggressive";
     public const string Defensive = "defensive";
     public const string Expansionist = "expansionist";
@@ -9,6 +10,7 @@ public static class AiStrategyIds
 
     public static IReadOnlyList<string> All { get; } =
     [
+        Random,
         Aggressive,
         Defensive,
         Expansionist,

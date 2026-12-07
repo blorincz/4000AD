@@ -8,7 +8,7 @@ namespace Game.ScenarioEditor;
 public partial class GalaxyCanvas : Control
 {
     private const int SectorNameFontSize = 12;
-    private const int StarSectorNameFontSize = 9;
+    private const int StarSectorNameFontSize = 7;
     private const float StarAttributeSymbolSize = 4;
     private const float StarAttributeStrokeWidth = 1.5f;
     private const float PopulationIndicatorStrokeWidth = 1.0f;
@@ -651,33 +651,133 @@ public partial class GalaxyCanvas : Control
         var englishX = regionStart;
         var frenchX = regionStart + englishWidth + columnGap;
         var bodyLineAdvance = bodyFontSize * 1.2f;
-        var bodyFirstBaseline = (layoutHeight - bodyLineAdvance * 2) / 2
+        var titleLeftMargin = layoutHeight * 0.04f;
+        var titleFirstBaseline = titleLeftMargin
             + font.GetAscent(bodyFontSize);
-        var bodySecondBaseline = bodyFirstBaseline + bodyLineAdvance;
+        var titleSecondBaseline = titleFirstBaseline + bodyLineAdvance;
 
         foreach (var (text, baseline) in new[]
                  {
-                     ("HOME", bodyFirstBaseline),
-                     ("STARS", bodySecondBaseline)
+                     ("HOME", titleFirstBaseline),
+                     ("STARS", titleSecondBaseline)
                  })
         {
-            var textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1, bodyFontSize).X;
             DrawWestTrackLabelString(
                 label,
                 font,
-                new Vector2(englishX + (englishWidth - textWidth) / 2, baseline),
+                new Vector2(englishX, baseline),
                 text,
                 bodyFontSize,
+                trackCenter,
+                trackRotation,
+                HorizontalAlignment.Right,
+                englishWidth);
+        }
+
+        DrawWestTrackLabelString(
+            label, font, new Vector2(frenchX, titleFirstBaseline), "ÉTOILES",
+            bodyFontSize, trackCenter, trackRotation);
+        DrawWestTrackLabelString(
+            label, font, new Vector2(frenchX, titleSecondBaseline), "NATIONALES",
+            bodyFontSize, trackCenter, trackRotation);
+
+        var basePlayerFontSize = Math.Max(4, bodyFontSize / 2);
+        var testFontSize = Math.Max(4, Mathf.RoundToInt(basePlayerFontSize * 0.8f));
+        var starFontSize = Math.Max(4, Mathf.RoundToInt(basePlayerFontSize * 0.75f));
+        var testLineBaseline = layoutHeight * 0.55f;
+        var testLineAdvance = testFontSize * 1.1f;
+        var testHalfWidth = layoutWidth / 2;
+        var secondHalfMargin = testHalfWidth * 0.1f;
+        foreach (var (text, halfIndex, lineIndex) in new[]
+                 {
+                     ("4 PLAYERS", 0, 0),
+                     ("3 PLAYERS", 1, 0),
+                     ("4 PERSONNES", 0, 1),
+                     ("3 PERSONNES", 1, 1)
+                 })
+        {
+            var x = halfIndex == 0 ? 0 : testHalfWidth + secondHalfMargin;
+            DrawWestTrackLabelString(
+                label,
+                font,
+                new Vector2(x, testLineBaseline + lineIndex * testLineAdvance),
+                text,
+                testFontSize,
+                trackCenter,
+                trackRotation,
+                halfIndex == 0 ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                halfIndex == 0 ? testHalfWidth : -1);
+        }
+
+        foreach (var (text, halfIndex) in new[]
+                 {
+                     ("ALGOL", 0),
+                     ("REGULUS", 1)
+                 })
+        {
+            var x = halfIndex == 0 ? 0 : testHalfWidth + secondHalfMargin;
+            DrawWestTrackLabelString(
+                label,
+                font,
+                new Vector2(x, testLineBaseline + testLineAdvance * 2),
+                text,
+                starFontSize,
+                trackCenter,
+                trackRotation,
+                halfIndex == 0 ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                halfIndex == 0 ? testHalfWidth : -1);
+        }
+
+        foreach (var (text, halfIndex) in new[]
+                 {
+                     ("REGULUS", 0),
+                     ("MIRA", 1)
+                 })
+        {
+            var x = halfIndex == 0 ? 0 : testHalfWidth + secondHalfMargin;
+            DrawWestTrackLabelString(
+                label,
+                font,
+                new Vector2(x, testLineBaseline + testLineAdvance * 3),
+                text,
+                starFontSize,
+                trackCenter,
+                trackRotation,
+                halfIndex == 0 ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                halfIndex == 0 ? testHalfWidth : -1);
+        }
+
+        foreach (var (text, halfIndex) in new[]
+                 {
+                     ("PAVO", 0),
+                     ("ANTARES", 1)
+                 })
+        {
+            var textWidth = font.GetStringSize(text, HorizontalAlignment.Left, -1, starFontSize).X;
+            var x = halfIndex == 0
+                ? testHalfWidth - textWidth
+                : testHalfWidth + secondHalfMargin;
+            DrawWestTrackLabelString(
+                label,
+                font,
+                new Vector2(x, testLineBaseline + testLineAdvance * 4),
+                text,
+                starFontSize,
                 trackCenter,
                 trackRotation);
         }
 
+        const string finalStarName = "ANTARES";
         DrawWestTrackLabelString(
-            label, font, new Vector2(frenchX, bodyFirstBaseline), "ÉTOILES",
-            bodyFontSize, trackCenter, trackRotation);
-        DrawWestTrackLabelString(
-            label, font, new Vector2(frenchX, bodySecondBaseline), "NATIONALES",
-            bodyFontSize, trackCenter, trackRotation);
+            label,
+            font,
+            new Vector2(0, testLineBaseline + testLineAdvance * 5),
+            finalStarName,
+            starFontSize,
+            trackCenter,
+            trackRotation,
+            HorizontalAlignment.Right,
+            testHalfWidth);
     }
 
     private void DrawWestTrackLabelString(
@@ -687,7 +787,9 @@ public partial class GalaxyCanvas : Control
         string text,
         int fontSize,
         Vector2 trackCenter,
-        float trackRotation)
+        float trackRotation,
+        HorizontalAlignment alignment = HorizontalAlignment.Left,
+        float width = -1)
     {
         var layoutCenter = new Vector2(label.Size.Y, label.Size.X) / 2;
         var labelPosition = label.GetCenter() + (layoutPosition - layoutCenter).Rotated(Mathf.Pi / 2);
@@ -698,8 +800,8 @@ public partial class GalaxyCanvas : Control
             font,
             Vector2.Zero,
             text,
-            HorizontalAlignment.Left,
-            -1,
+            alignment,
+            width < 0 ? width : width * _zoom,
             Math.Max(1, Mathf.RoundToInt(fontSize * _zoom)),
             Colors.Black);
         SetMapTransform();

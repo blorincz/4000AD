@@ -61,12 +61,13 @@ public static class GamePieceRenderer
 
         var shape = representsFiveShips ? FiveShipShape : RegularShipShape;
         var rotation = directionToStar.Angle() + Mathf.Pi / 2;
-        var points = TransformShape(shape, center, size, rotation);
+        var lengthScale = representsFiveShips ? 1.2f : 1.0f;
+        var points = TransformShape(shape, center, size, rotation, lengthScale);
         canvas.DrawColoredPolygon(points, color);
         var noseShape = representsFiveShips ? FiveShipNoseShape : RegularShipNoseShape;
-        var nosePoints = TransformShape(noseShape, center, size, rotation);
+        var nosePoints = TransformShape(noseShape, center, size, rotation, lengthScale);
         canvas.DrawColoredPolygon(nosePoints, color.Lerp(Colors.White, 0.18f));
-        DrawOutline(canvas, points, Colors.Black, Math.Max(1.0f, size * 0.035f));
+        DrawOutline(canvas, points, Colors.Black, Math.Max(0.5f, size * 0.02f));
     }
 
     public static void DrawWarpMarker(
@@ -239,12 +240,15 @@ public static class GamePieceRenderer
         Vector2[] shape,
         Vector2 center,
         float scale,
-        float rotation = 0)
+        float rotation = 0,
+        float lengthScale = 1)
     {
         var points = new Vector2[shape.Length];
         for (var index = 0; index < shape.Length; index++)
         {
-            points[index] = center + (shape[index] * scale).Rotated(rotation);
+            points[index] = center
+                + (new Vector2(shape[index].X, shape[index].Y * lengthScale) * scale)
+                    .Rotated(rotation);
         }
 
         return points;

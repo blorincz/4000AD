@@ -440,10 +440,85 @@ public sealed class GameSession
         }
     }
 
+    private void AwardReinforcements(GameForceState force)
+    {
+        if (!force.IsActive || force.IsEliminated || string.IsNullOrWhiteSpace(force.HomeStarId))
+        {
+            return;
+        }
+
+        var homeStar = FindStar(force.HomeStarId);
+        var homeStarIsHeld = IsHomeStarHeld(force, homeStar);
+        var occupiedPopulationStars = 0;
+        var occupiedMaterialStars = 0;
+
+        foreach (var star in _state.Stars)
+        {
+            if (star.Id == force.HomeStarId)
+            {
+                if (homeStarIsHeld)
+                {
+                    occupiedPopulationStars++;
+                    occupiedMaterialStars++;
+                }
+
+                continue;
+            }
+
+            if (!star.ShipStacks.Any(stack =>
+                    stack.ForceId == force.Id && stack.ShipCount > 0))
+            {
+                continue;
+            }
+
+            if (star.HasPopulation)
+            {
+                occupiedPopulationStars++;
+            }
+
+            if (star.HasResources)
+            {
+                occupiedMaterialStars++;
+            }
+        }
+
+        var reinforcementCount = homeStarIsHeld
+            ? Math.Min(occupiedPopulationStars, occupiedMaterialStars)
+            : 0;
+        if (reinforcementCount > 0)
+        {
+            var homeStack = homeStar.ShipStacks.Find(stack => stack.ForceId == force.Id);
+            if (homeStack == null)
+            {
+                homeStar.ShipStacks.Add(new ShipStackState
+                {
+                    ForceId = force.Id,
+                    ShipCount = reinforcementCount
+                });
+            }
+            else
+            {
+                homeStack.ShipCount += reinforcementCount;
+            }
+        }
+
+        var shipWord = reinforcementCount == 1 ? "ship" : "ships";
+        var message = homeStarIsHeld
+            ? $"{force.Name}: +{reinforcementCount} reinforcement {shipWord} at {homeStar.Name} " +
+              $"(population {occupiedPopulationStars}, materials {occupiedMaterialStars})."
+            : $"{force.Name}: +0 reinforcement ships at {homeStar.Name} (Home Star lost).";
+        RecordEvent("reinforcements-awarded", message, force.Id);
+    }
+
     private void BeginForceTurn(GameForceState force)
     {
         force.HasDepartedThisTurn = false;
         RecordEvent("force-turn-started", $"{force.Name} begins its movement step.", force.Id);
+        if (_state.TurnNumber % 2 == 0)
+        {
+            AwardReinforcements(force);
+        }
+
         var alliedForceIds = _state.Forces
             .Where(candidate => candidate.IsActive && AreAllied(force, candidate))
             .Select(candidate => candidate.Id)
@@ -748,8 +823,28 @@ public sealed class GameSession
         }
 
         return _state.Forces
-            .Where(force => force.IsActive)
-            .Any(force => GetDeparturesForForce(force.Id, respectTurnLimit: false).Count > 0);
+            .Where(force => force.IsActive && !force.IsEliminated)
+            .Any(force =>
+                GetDeparturesForForce(force.Id, respectTurnLimit: false).Count > 0
+                || HasFutureHomeStarReinforcementMove(force));
+    }
+
+    private bool HasFutureHomeStarReinforcementMove(GameForceState force)
+    {
+        if (string.IsNullOrWhiteSpace(force.HomeStarId))
+        {
+            return false;
+        }
+
+        var homeStar = FindStar(force.HomeStarId);
+        return IsHomeStarHeld(force, homeStar)
+            && GetDestinationsForForce(homeStar.Id).Count > 0;
+    }
+
+    private bool IsHomeStarHeld(GameForceState force, GameStarState homeStar)
+    {
+        return string.IsNullOrWhiteSpace(homeStar.ControllerForceId)
+            || AreAllied(FindForce(homeStar.ControllerForceId), force);
     }
 
     private void UpdateControllerAfterDeparture(GameStarState star)

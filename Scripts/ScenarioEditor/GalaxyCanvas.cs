@@ -979,7 +979,6 @@ public partial class GalaxyCanvas : Control
             DrawCenteredStarName(star.Name.ToUpperInvariant(), position + new Vector2(0, 1), fontSize);
             DrawSectorNameInStar(sector.Name, position, diameter);
             DrawStarAttributes(star, position, diameter);
-            DrawShipMarkers(star.Id, position, diameter, cellSize);
             if (AvailableGameOriginStarIds.Contains(star.Id))
             {
                 DrawCircle(position, radius + cellSize * 0.035f, Colors.LightGreen, false, 2, true);
@@ -999,6 +998,8 @@ public partial class GalaxyCanvas : Control
             {
                 DrawCircle(position, radius + cellSize * 0.065f, Colors.Gold, false, 2, true);
             }
+
+            DrawShipMarkers(star.Id, position, diameter, cellSize);
         }
     }
 
@@ -1027,7 +1028,23 @@ public partial class GalaxyCanvas : Control
                 ?? throw new InvalidOperationException(
                     $"Ship stack at star '{starId}' references unknown force '{stack.ForceId}'.");
             var forceColor = ParseColor(force.Color, Colors.White);
-            if (DisplayState.TurnNumber <= 1)
+            if (string.Equals(starState.HomeForceId, stack.ForceId, StringComparison.Ordinal))
+            {
+                var fiveShipMarkers = stack.ShipCount <= 15
+                    ? 0
+                    : (stack.ShipCount - 15 + 4) / 5;
+                var singleShipMarkers = stack.ShipCount - fiveShipMarkers * 5;
+                for (var index = 0; index < fiveShipMarkers; index++)
+                {
+                    markers.Add((forceColor, true));
+                }
+
+                for (var index = 0; index < singleShipMarkers; index++)
+                {
+                    markers.Add((forceColor, false));
+                }
+            }
+            else if (DisplayState.TurnNumber <= 1)
             {
                 for (var index = 0; index < stack.ShipCount; index++)
                 {

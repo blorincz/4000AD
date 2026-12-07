@@ -80,7 +80,7 @@ public partial class NewGame : Control
 
         var actionBar = new HBoxContainer
         {
-            CustomMinimumSize = new Vector2(0, 48)
+            CustomMinimumSize = new Vector2(0, 64)
         };
         actionBar.AddThemeConstantOverride("separation", 8);
         _layout.AddChild(actionBar);
@@ -89,6 +89,7 @@ public partial class NewGame : Control
         {
             Text = "Select an origin star, then a destination.",
             VerticalAlignment = VerticalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
         actionBar.AddChild(_actionPrompt);
@@ -226,15 +227,17 @@ public partial class NewGame : Control
 
         try
         {
+            var previousEventCount = _session.State.Events.Count;
             var shipCount = (int)Math.Round(_shipCount.Value);
             _session.Depart(_selectedDeparture, _selectedDestination.StarId, shipCount);
+            var reinforcementMessage = GetReinforcementMessage(previousEventCount);
             ClearSelection();
             _board.DisplayState = _session.State;
             _board.QueueRedraw();
-            RefreshInteractionState(
-                _session.IsRunning
+            RefreshInteractionState(reinforcementMessage
+                ?? (_session.IsRunning
                     ? $"Journey made. {_session.CurrentTurnLabel}"
-                    : "Journey made; no active movement remains.");
+                    : "Journey made; no active movement remains."));
         }
         catch (GameActionException exception)
         {
@@ -257,14 +260,16 @@ public partial class NewGame : Control
 
         try
         {
+            var previousEventCount = _session.State.Events.Count;
             _session.FinishCurrentForceTurn();
+            var reinforcementMessage = GetReinforcementMessage(previousEventCount);
             ClearSelection();
             _board.DisplayState = _session.State;
             _board.QueueRedraw();
-            RefreshInteractionState(
-                _session.IsRunning
+            RefreshInteractionState(reinforcementMessage
+                ?? (_session.IsRunning
                     ? $"Move ended. {_session.CurrentTurnLabel}"
-                    : "Move ended; no active movement remains.");
+                    : "Move ended; no active movement remains."));
         }
         catch (GameActionException exception)
         {
@@ -278,6 +283,18 @@ public partial class NewGame : Control
         _selectedDestination = null;
         _board.SelectedGameOriginStarId = string.Empty;
         _board.SelectedGameDestinationStarId = string.Empty;
+    }
+
+    private string GetReinforcementMessage(int previousEventCount)
+    {
+        var messages = _session.State.Events
+            .Skip(previousEventCount)
+            .Where(gameEvent => gameEvent.Type == "reinforcements-awarded")
+            .Select(gameEvent => gameEvent.Message)
+            .ToList();
+        return messages.Count == 0
+            ? null
+            : $"Turn {_session.State.TurnNumber} reinforcements: {string.Join(" ", messages)}";
     }
 
     private void RefreshInteractionState(string message = null)

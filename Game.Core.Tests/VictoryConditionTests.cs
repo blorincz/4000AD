@@ -222,7 +222,7 @@ public sealed class VictoryConditionTests
                     DestinationStarId = "green-home-a",
                     TravelTimeTurns = 2,
                     HyperspaceLevel = 1,
-                    ShipStacks = [new ShipStackState { ForceId = "red-a", ShipCount = 6 }]
+                    ShipStacks = [new ShipStackState { ForceId = "red-a", ShipCount = 7 }]
                 },
                 new WarpJourneyState
                 {
@@ -233,7 +233,7 @@ public sealed class VictoryConditionTests
                     DestinationStarId = "green-home-b",
                     TravelTimeTurns = 3,
                     HyperspaceLevel = 1,
-                    ShipStacks = [new ShipStackState { ForceId = "red-b", ShipCount = 6 }]
+                    ShipStacks = [new ShipStackState { ForceId = "red-b", ShipCount = 7 }]
                 }
             ]
         };

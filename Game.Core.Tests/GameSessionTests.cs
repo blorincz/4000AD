@@ -16,6 +16,70 @@ public sealed class GameSessionTests
     }
 
     [Fact]
+    public void EvenTurnReinforcementsUseTheLowerOccupiedResourceCountAndHomeStarsProduceOne()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            neutralHasPopulation: true,
+            neutralHasResources: false,
+            initialRedNeutralShips: 3);
+
+        Assert.DoesNotContain(session.State.Events, gameEvent => gameEvent.Type == "reinforcements-awarded");
+        session.FinishCurrentForceTurn();
+        session.FinishCurrentForceTurn();
+
+        Assert.Equal(2, session.State.TurnNumber);
+        Assert.Equal(
+            11,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "home-red")!.ShipStacks).ShipCount);
+        Assert.Equal(
+            10,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "home-blue")!.ShipStacks).ShipCount);
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "reinforcements-awarded"
+                && gameEvent.ForceId == "force-red"
+                && gameEvent.Message.Contains("1 reinforcement ship", StringComparison.Ordinal)
+                && gameEvent.Message.Contains("population 2, materials 1", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "reinforcements-awarded" && gameEvent.ForceId == "force-blue");
+
+        session.FinishCurrentForceTurn();
+
+        Assert.Equal(
+            11,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "home-blue")!.ShipStacks).ShipCount);
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "reinforcements-awarded"
+                && gameEvent.ForceId == "force-blue"
+                && gameEvent.Message.Contains("1 reinforcement ship", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void HeldHomeStarsCanRestartMovementThroughTheMinimumEvenTurnReinforcement()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            redStartingShips: 0,
+            blueStartingShips: 0);
+
+        Assert.Equal(2, session.State.TurnNumber);
+        Assert.Equal("movement", session.State.PhaseId);
+        Assert.Equal(
+            1,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "home-red")!.ShipStacks).ShipCount);
+        Assert.Empty(session.State.Stars.Find(star => star.Id == "home-blue")!.ShipStacks);
+
+        session.FinishCurrentForceTurn();
+
+        Assert.Equal(
+            1,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "home-blue")!.ShipStacks).ShipCount);
+    }
+
+    [Fact]
     public void DestinationsIncludeStarsOccupiedByOpposingTeams()
     {
         var session = CreateSession(sameSectorDestination: false);
@@ -276,7 +340,12 @@ public sealed class GameSessionTests
         int neutralBlueShips = 0,
         int[]? initialRedWarpShips = null,
         int[]? initialBlueWarpShips = null,
-        bool blueAlliedWithRed = false)
+        bool blueAlliedWithRed = false,
+        bool neutralHasPopulation = true,
+        bool neutralHasResources = true,
+        int initialRedNeutralShips = 0,
+        int redStartingShips = 10,
+        int blueStartingShips = 10)
     {
         var firstSector = new SectorDefinition { Id = "sector-a", Row = 0, Column = 0 };
         var middleSector = sameSectorDestination
@@ -307,7 +376,12 @@ public sealed class GameSessionTests
                 Stars =
                 [
                     CreateStar("home-red", "Red Home", firstSector.Id, isHomeStar: true),
-                    CreateStar("neutral", "Neutral", middleSector.Id),
+                    CreateStar(
+                        "neutral",
+                        "Neutral",
+                        middleSector.Id,
+                        hasPopulation: neutralHasPopulation,
+                        hasResources: neutralHasResources),
                     CreateStar("neutral-alternate", "Neutral Alternate", middleSector.Id),
                     CreateStar("home-blue", "Blue Home", lastSector.Id, isHomeStar: true)
                 ]
@@ -349,14 +423,14 @@ public sealed class GameSessionTests
                                 ForceId = "force-red",
                                 IsActive = true,
                                 HomeStarId = "home-red",
-                                StartingShips = 10
+                                StartingShips = redStartingShips
                             },
                             new VariantForceSetupDefinition
                             {
                                 ForceId = "force-blue",
                                 IsActive = true,
                                 HomeStarId = "home-blue",
-                                StartingShips = 10
+                                StartingShips = blueStartingShips
                             }
                         ],
                         SeatForceAssignments =
@@ -412,6 +486,17 @@ public sealed class GameSessionTests
             });
         }
 
+        if (initialRedNeutralShips > 0)
+        {
+            var neutralStar = state.Stars.Find(star => star.Id == "neutral")!;
+            neutralStar.ControllerForceId = "force-red";
+            neutralStar.ShipStacks.Add(new ShipStackState
+            {
+                ForceId = "force-red",
+                ShipCount = initialRedNeutralShips
+            });
+        }
+
         AddInitialWarpJourneys(state, "force-red", initialRedWarpShips);
         AddInitialWarpJourneys(state, "force-blue", initialBlueWarpShips);
 
@@ -452,7 +537,9 @@ public sealed class GameSessionTests
         string id,
         string name,
         string sectorId,
-        bool isHomeStar = false)
+        bool isHomeStar = false,
+        bool hasPopulation = true,
+        bool hasResources = true)
     {
         return new StarDefinition
         {
@@ -460,8 +547,8 @@ public sealed class GameSessionTests
             Name = name,
             SectorId = sectorId,
             StarTypeId = "type",
-            HasPopulation = true,
-            HasResources = true,
+            HasPopulation = hasPopulation,
+            HasResources = hasResources,
             IsHomeStar = isHomeStar
         };
     }

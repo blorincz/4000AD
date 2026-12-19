@@ -16,10 +16,17 @@ public sealed record BlockedArrivalOption(string JourneyId, string DestinationSt
 
 public sealed record SurrenderPlacementOption(string JourneyId, string DestinationStarName, int ShipCount);
 
+public sealed record UndeclaredWarpJourneyOption(
+    string JourneyId,
+    string OriginStarName,
+    int HyperspaceLevel,
+    int ShipCount,
+    bool MustArrive);
+
 public sealed class GameSession
 {
     private const int WarpSlotsPerForce = 2;
-    private const int MaximumHyperspaceLevel = 7;
+    public const int MaximumHyperspaceLevel = 7;
     private readonly ScenarioData _scenario;
     private readonly GameState _state;
     private bool _started;
@@ -111,6 +118,61 @@ public sealed class GameSession
             .ToList();
     }
 
+    public IReadOnlyList<UndeclaredWarpJourneyOption> GetUndeclaredWarpJourneyDecisions()
+    {
+        if (!_state.AllowUndeclaredWarpDestinations
+            || !IsRunning
+            || _state.PhaseId != "movement"
+            || string.IsNullOrWhiteSpace(_state.CurrentForceId))
+        {
+            return [];
+        }
+
+        return _state.WarpJourneys
+            .Where(journey =>
+                journey.OwnerForceId == _state.CurrentForceId
+                && journey.IsDestinationUncommitted
+                && (journey.LastDecisionTurnNumber < _state.TurnNumber
+                    || journey.HyperspaceLevel >= MaximumHyperspaceLevel))
+            .OrderBy(journey => journey.WarpNumber)
+            .Select(journey => new UndeclaredWarpJourneyOption(
+                journey.Id,
+                FindStar(journey.OriginStarId).Name,
+                journey.HyperspaceLevel,
+                journey.ShipStacks.Sum(stack => stack.ShipCount),
+                journey.HyperspaceLevel >= MaximumHyperspaceLevel))
+            .ToList();
+    }
+
+    public IReadOnlyList<DestinationOption> GetUndeclaredWarpJourneyDestinations(
+        string journeyId,
+        int hyperspaceLevel)
+    {
+        var journey = FindUndeclaredJourneyForCurrentForce(journeyId);
+        if (hyperspaceLevel is < 1 or > MaximumHyperspaceLevel)
+        {
+            throw new GameActionException(
+                $"Hyperspace level must be between 1 and {MaximumHyperspaceLevel}.");
+        }
+
+        var destinations = GetDestinationsForForce(journey.OriginStarId);
+        var exactLevelDestinations = destinations
+            .Where(destination => destination.TravelTimeTurns == hyperspaceLevel)
+            .ToList();
+        if (exactLevelDestinations.Count > 0 || hyperspaceLevel < MaximumHyperspaceLevel)
+        {
+            return exactLevelDestinations;
+        }
+
+        if (destinations.Count > 0)
+        {
+            return destinations;
+        }
+
+        var origin = FindStar(journey.OriginStarId);
+        return [new DestinationOption(origin.Id, origin.Name, 0)];
+    }
+
     public IReadOnlyList<SurrenderPlacementOption> GetPendingSurrenderJourneys()
     {
         if (_state.PhaseId != "surrender-placement")
@@ -122,7 +184,9 @@ public sealed class GameSession
             .Where(journey => journey.OwnerForceId == _state.PendingEliminationForceId)
             .Select(journey => new SurrenderPlacementOption(
                 journey.Id,
-                FindStar(journey.DestinationStarId).Name,
+                journey.IsDestinationUncommitted
+                    ? $"Hyperspace level {journey.HyperspaceLevel} (no destination)"
+                    : FindStar(journey.DestinationStarId).Name,
                 journey.ShipStacks.Sum(stack => stack.ShipCount)))
             .ToList();
     }
@@ -217,10 +281,7 @@ public sealed class GameSession
             $"{journey.Id} redirects from the tie at {previousDestinationName} to {alternate.StarName}.",
             journey.OwnerForceId);
         ResolveArrivals(journey.DestinationStarId, [journey]);
-        if (FindForce(journey.OwnerForceId).HasDepartedThisTurn)
-        {
-            AdvanceToNextDecision();
-        }
+        AdvanceCurrentForceIfActionsComplete();
     }
 
     public string GetPlayerSummary(int seatNumber, int previousEventCount)
@@ -237,6 +298,8 @@ public sealed class GameSession
                 or "combat-attacker-wins"
                 or "combat-tie"
                 or "combat-attacker-destroyed"
+                or "warp-continued"
+                or "warp-arrival-chosen"
                 or "journey-lost");
         lastMove ??= relevantEvents.LastOrDefault(gameEvent => gameEvent.Type == "force-turn-finished");
         var lines = new List<string>
@@ -262,9 +325,11 @@ public sealed class GameSession
             foreach (var journey in _state.WarpJourneys.Where(candidate => candidate.OwnerForceId == force.Id))
             {
                 var ships = journey.ShipStacks.Sum(stack => stack.ShipCount);
-                locations.Add(
-                    $"hyperspace {journey.HyperspaceLevel}/{journey.TravelTimeTurns} to " +
-                    $"{FindStar(journey.DestinationStarId).Name} ({ships} ships)");
+                locations.Add(journey.IsDestinationUncommitted
+                    ? $"hyperspace {journey.HyperspaceLevel}/{MaximumHyperspaceLevel}, destination undeclared " +
+                      $"({ships} ships)"
+                    : $"hyperspace {journey.HyperspaceLevel}/{journey.TravelTimeTurns} to " +
+                      $"{FindStar(journey.DestinationStarId).Name} ({ships} ships)");
             }
 
             lines.Add($"{force.Name}: {(locations.Count == 0 ? "no ships on the board" : string.Join(", ", locations))}");
@@ -348,13 +413,141 @@ public sealed class GameSession
 
         if (GetCombatBlockedArrivals().Count == 0)
         {
-            AdvanceToNextDecision();
+            AdvanceCurrentForceIfActionsComplete();
         }
+    }
+
+    public void LaunchUndeclaredWarpJourney(DepartureOption departure, int shipCount)
+    {
+        EnsureRunning();
+        if (!_state.AllowUndeclaredWarpDestinations)
+        {
+            throw new GameActionException("Undeclared warp destinations are not enabled for this game.");
+        }
+
+        var currentForce = FindForce(_state.CurrentForceId);
+        if (!string.Equals(departure.ForceId, currentForce.Id, StringComparison.Ordinal))
+        {
+            throw new GameActionException("Only the current force may depart during this movement step.");
+        }
+
+        var currentDeparture = GetAvailableDepartures()
+            .FirstOrDefault(candidate => candidate.OriginStarId == departure.OriginStarId);
+        if (currentDeparture == null)
+        {
+            throw new GameActionException("That origin star is no longer available for departure.");
+        }
+
+        if (shipCount < 1 || shipCount > currentDeparture.ShipsAvailable)
+        {
+            throw new GameActionException(
+                $"Choose a ship count between 1 and {currentDeparture.ShipsAvailable}.");
+        }
+
+        var origin = FindStar(currentDeparture.OriginStarId);
+        var stack = origin.ShipStacks.Find(candidate => candidate.ForceId == currentForce.Id)
+            ?? throw new GameActionException("The selected force has no ships at that star.");
+        stack.ShipCount -= shipCount;
+        if (stack.ShipCount == 0)
+        {
+            origin.ShipStacks.Remove(stack);
+            UpdateControllerAfterDeparture(origin);
+        }
+
+        var journey = new WarpJourneyState
+        {
+            Id = $"warp-{_state.NextWarpJourneyNumber++}",
+            OwnerForceId = currentForce.Id,
+            WarpNumber = currentDeparture.WarpNumber,
+            OriginStarId = origin.Id,
+            TravelTimeTurns = MaximumHyperspaceLevel,
+            HyperspaceLevel = 1,
+            LastAdvancedTurnNumber = _state.TurnNumber,
+            IsDestinationUncommitted = true,
+            ShipStacks =
+            [
+                new ShipStackState
+                {
+                    ForceId = currentForce.Id,
+                    ShipCount = shipCount
+                }
+            ]
+        };
+        _state.WarpJourneys.Add(journey);
+        currentForce.HasDepartedThisTurn = true;
+        UpdateVictoryConditions();
+        RecordEvent(
+            "departed",
+            $"{currentForce.Name} enters hyperspace from {origin.Name} with {shipCount} ships; " +
+            $"warp {journey.WarpNumber} begins at level 1/{MaximumHyperspaceLevel} without a declared destination.",
+            currentForce.Id);
+        AdvanceCurrentForceIfActionsComplete();
+    }
+
+    public void ContinueUndeclaredWarpJourney(string journeyId)
+    {
+        EnsureRunning();
+        var journey = FindUndeclaredJourneyForCurrentForce(journeyId);
+        if (!GetUndeclaredWarpJourneyDecisions().Any(option => option.JourneyId == journeyId))
+        {
+            throw new GameActionException("That warp has already continued or arrived this turn.");
+        }
+
+        if (journey.HyperspaceLevel >= MaximumHyperspaceLevel)
+        {
+            throw new GameActionException(
+                $"A warp at level {MaximumHyperspaceLevel} must arrive at a star.");
+        }
+
+        journey.HyperspaceLevel++;
+        journey.LastDecisionTurnNumber = _state.TurnNumber;
+        RecordEvent(
+            "warp-continued",
+            $"{journey.Id} continues to hyperspace level {journey.HyperspaceLevel}/" +
+            $"{MaximumHyperspaceLevel}.",
+            journey.OwnerForceId);
+        AdvanceCurrentForceIfActionsComplete();
+    }
+
+    public void ArriveUndeclaredWarpJourney(string journeyId, string destinationStarId)
+    {
+        EnsureRunning();
+        var journey = FindUndeclaredJourneyForCurrentForce(journeyId);
+        if (!GetUndeclaredWarpJourneyDecisions().Any(option => option.JourneyId == journeyId))
+        {
+            throw new GameActionException("That warp has already continued or arrived this turn.");
+        }
+
+        var destination = GetUndeclaredWarpJourneyDestinations(journeyId, journey.HyperspaceLevel)
+            .FirstOrDefault(option => option.StarId == destinationStarId);
+        if (destination == null)
+        {
+            throw new GameActionException(
+                $"Star '{destinationStarId}' is not a legal destination at hyperspace level " +
+                $"{journey.HyperspaceLevel}.");
+        }
+
+        journey.DestinationStarId = destination.StarId;
+        journey.TravelTimeTurns = destination.TravelTimeTurns > 0
+            ? destination.TravelTimeTurns
+            : journey.HyperspaceLevel;
+        journey.IsDestinationUncommitted = false;
+        journey.IsArrivalPendingResolution = true;
+        RecordEvent(
+            "warp-arrival-chosen",
+            $"{journey.Id} emerges from hyperspace level {journey.HyperspaceLevel} at {destination.StarName}.",
+            journey.OwnerForceId);
+        AdvanceCurrentForceIfActionsComplete();
     }
 
     public void FinishCurrentForceTurn()
     {
         EnsureRunning();
+        if (GetUndeclaredWarpJourneyDecisions().Count > 0)
+        {
+            throw new GameActionException("Choose an arrival or continue every warp journey before ending the move.");
+        }
+
         var force = FindForce(_state.CurrentForceId);
         force.HasDepartedThisTurn = true;
         RecordEvent("force-turn-finished", $"{force.Name} makes no further departure this turn.", force.Id);
@@ -380,7 +573,9 @@ public sealed class GameSession
                 }
 
                 BeginForceTurn(force);
-                if (GetAvailableDepartures().Count > 0 || GetCombatBlockedArrivals().Count > 0)
+                if (GetAvailableDepartures().Count > 0
+                    || GetCombatBlockedArrivals().Count > 0
+                    || GetUndeclaredWarpJourneyDecisions().Count > 0)
                 {
                     return;
                 }
@@ -539,6 +734,11 @@ public sealed class GameSession
 
         foreach (var journey in journeys)
         {
+            if (_state.AllowUndeclaredWarpDestinations && journey.IsDestinationUncommitted)
+            {
+                continue;
+            }
+
             journey.LastAdvancedTurnNumber = _state.TurnNumber;
             if (journey.IsArrivalBlockedByCombat)
             {
@@ -648,8 +848,13 @@ public sealed class GameSession
 
             foreach (var journey in arrivals)
             {
-                FindForce(journey.OwnerForceId).HasDepartedThisTurn = true;
-                FindForce(journey.OwnerForceId).HasWonBattleThisTurn = true;
+                var force = FindForce(journey.OwnerForceId);
+                if (!_state.AllowUndeclaredWarpDestinations)
+                {
+                    force.HasDepartedThisTurn = true;
+                }
+
+                force.HasWonBattleThisTurn = true;
             }
 
             RecordEvent(
@@ -702,7 +907,9 @@ public sealed class GameSession
         var force = FindForce(forceId);
         if (!force.IsActive
             || force.IsEliminated
-            || (respectTurnLimit && (force.HasDepartedThisTurn || force.HasWonBattleThisTurn))
+            || (respectTurnLimit
+                && (force.HasDepartedThisTurn
+                    || (!_state.AllowUndeclaredWarpDestinations && force.HasWonBattleThisTurn)))
             || GetAvailableWarpNumber(forceId) is not int warpNumber)
         {
             return [];
@@ -1132,6 +1339,77 @@ public sealed class GameSession
                 && journey.OwnerForceId == _state.CurrentForceId
                 && journey.IsArrivalBlockedByCombat)
             ?? throw new GameActionException("That warp does not have a blocked arrival for the current force.");
+    }
+
+    private WarpJourneyState FindUndeclaredJourneyForCurrentForce(string journeyId)
+    {
+        if (!IsRunning
+            || !_state.AllowUndeclaredWarpDestinations
+            || string.IsNullOrWhiteSpace(_state.CurrentForceId))
+        {
+            throw new GameActionException("There is no active undeclared warp journey.");
+        }
+
+        return _state.WarpJourneys.Find(journey =>
+                journey.Id == journeyId
+                && journey.OwnerForceId == _state.CurrentForceId
+                && journey.IsDestinationUncommitted)
+            ?? throw new GameActionException("That warp has no undeclared destination for the current force.");
+    }
+
+    private void AdvanceCurrentForceIfActionsComplete()
+    {
+        if (!IsRunning
+            || _state.PhaseId != "movement"
+            || string.IsNullOrWhiteSpace(_state.CurrentForceId))
+        {
+            return;
+        }
+
+        ResolvePendingUndeclaredArrivalsIfReady();
+        if (!IsRunning
+            || GetCombatBlockedArrivals().Count > 0
+            || GetUndeclaredWarpJourneyDecisions().Count > 0)
+        {
+            return;
+        }
+
+        var force = FindForce(_state.CurrentForceId);
+        if (force.HasDepartedThisTurn || GetAvailableDepartures().Count == 0)
+        {
+            AdvanceToNextDecision();
+        }
+    }
+
+    private void ResolvePendingUndeclaredArrivalsIfReady()
+    {
+        if (!_state.AllowUndeclaredWarpDestinations
+            || _state.PhaseId != "movement"
+            || GetUndeclaredWarpJourneyDecisions().Count > 0)
+        {
+            return;
+        }
+
+        var arrivals = _state.WarpJourneys
+            .Where(journey =>
+                journey.OwnerForceId == _state.CurrentForceId
+                && journey.IsArrivalPendingResolution)
+            .GroupBy(journey => journey.DestinationStarId)
+            .ToList();
+        foreach (var group in arrivals)
+        {
+            var journeys = group.ToList();
+            foreach (var journey in journeys)
+            {
+                journey.IsArrivalPendingResolution = false;
+            }
+
+            ResolveArrivals(group.Key, journeys);
+            if (!IsRunning)
+            {
+                return;
+            }
+        }
     }
 
     private void RecordEvent(string type, string message, string forceId = "")

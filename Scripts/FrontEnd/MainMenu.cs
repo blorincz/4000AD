@@ -12,6 +12,7 @@ public partial class MainMenu : Control
     private Label _statusLabel;
     private OptionButton _variantSelector;
     private OptionButton _playerCountSelector;
+    private CheckBox _undeclaredWarpDestinationsToggle;
     private VBoxContainer _playerRows;
     private OptionButton _replaySelector;
     private Button _newGameButton;
@@ -70,6 +71,15 @@ public partial class MainMenu : Control
         _playerRows = new VBoxContainer();
         _playerRows.AddThemeConstantOverride("separation", 4);
         menu.AddChild(_playerRows);
+
+        _undeclaredWarpDestinationsToggle = new CheckBox
+        {
+            Text = "Undeclared warp destinations",
+            ButtonPressed = true,
+            TooltipText = "Choose a destination when a journey emerges, or continue through hyperspace. " +
+                          "A journey must emerge when it reaches hyperspace level 7."
+        };
+        menu.AddChild(_undeclaredWarpDestinationsToggle);
 
         _newGameButton = CreateMenuButton("New Game");
         _newGameButton.Pressed += StartNewGame;
@@ -280,6 +290,7 @@ public partial class MainMenu : Control
 
         NewGame.LaunchVariantId = _variants[variantIndex].Id;
         NewGame.LaunchPlayerCount = _playerCounts[playerCountIndex];
+        NewGame.LaunchUndeclaredWarpDestinations = _undeclaredWarpDestinationsToggle.ButtonPressed;
         NewGame.LaunchSeatConfigurations = _seatRows
             .Select(row =>
             {

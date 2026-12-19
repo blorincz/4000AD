@@ -91,6 +91,147 @@ public sealed class GameSessionTests
     }
 
     [Fact]
+    public void UndeclaredWarpCanContinueAndArriveAtAnExactTravelLevel()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            allowUndeclaredWarpDestinations: true);
+        var departure = Assert.Single(session.GetAvailableDepartures());
+
+        session.LaunchUndeclaredWarpJourney(departure, 4);
+
+        var journey = Assert.Single(session.State.WarpJourneys);
+        Assert.True(journey.IsDestinationUncommitted);
+        Assert.Empty(session.GetUndeclaredWarpJourneyDestinations(journey.Id, 1));
+        session.ContinueUndeclaredWarpJourney(journey.Id);
+        Assert.Equal(2, journey.HyperspaceLevel);
+
+        session.FinishCurrentForceTurn();
+        Assert.Equal(2, session.State.TurnNumber);
+        Assert.Equal("force-red", session.State.CurrentForceId);
+        Assert.Contains(
+            session.GetUndeclaredWarpJourneyDestinations(journey.Id, 2),
+            destination => destination.StarId == "neutral");
+
+        session.ArriveUndeclaredWarpJourney(journey.Id, "neutral");
+
+        Assert.Empty(session.State.WarpJourneys);
+        Assert.Equal(
+            4,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "neutral")!.ShipStacks).ShipCount);
+        Assert.Equal("force-red", session.State.CurrentForceId);
+        var nextDeparture = Assert.Single(
+            session.GetAvailableDepartures(),
+            candidate => candidate.OriginStarId == "home-red");
+        session.LaunchUndeclaredWarpJourney(nextDeparture, 1);
+        Assert.True(Assert.Single(session.State.WarpJourneys).IsDestinationUncommitted);
+    }
+
+    [Fact]
+    public void UndeclaredJourneysArrivingAtTheSameStarResolveTogether()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            allowUndeclaredWarpDestinations: true);
+        var journeys = new[]
+        {
+            CreateUndeclaredTestJourney("warp-batch-1", 1, 2),
+            CreateUndeclaredTestJourney("warp-batch-2", 2, 3)
+        };
+        session.State.WarpJourneys.AddRange(journeys);
+
+        foreach (var journey in journeys)
+        {
+            journey.HyperspaceLevel = 2;
+        }
+        session.State.TurnNumber++;
+
+        session.ArriveUndeclaredWarpJourney(journeys[0].Id, "neutral");
+
+        Assert.Contains(journeys[0], session.State.WarpJourneys);
+        Assert.Empty(session.State.Stars.Find(star => star.Id == "neutral")!.ShipStacks);
+
+        session.ArriveUndeclaredWarpJourney(journeys[1].Id, "neutral");
+
+        Assert.Empty(session.State.WarpJourneys);
+        Assert.Equal(
+            5,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "neutral")!.ShipStacks).ShipCount);
+    }
+
+    private static WarpJourneyState CreateUndeclaredTestJourney(string id, int warpNumber, int shipCount)
+    {
+        return new WarpJourneyState
+        {
+            Id = id,
+            OwnerForceId = "force-red",
+            WarpNumber = warpNumber,
+            OriginStarId = "home-red",
+            DestinationStarId = string.Empty,
+            TravelTimeTurns = GameSession.MaximumHyperspaceLevel,
+            HyperspaceLevel = 1,
+            IsDestinationUncommitted = true,
+            ShipStacks = [new ShipStackState { ForceId = "force-red", ShipCount = shipCount }]
+        };
+    }
+
+    [Fact]
+    public void LevelSevenRequiresArrivalAndUsesFallbackWhenNoExactDistanceExists()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            allowUndeclaredWarpDestinations: true);
+        var journey = new WarpJourneyState
+        {
+            Id = "warp-forced",
+            OwnerForceId = "force-red",
+            OriginStarId = "home-red",
+            TravelTimeTurns = GameSession.MaximumHyperspaceLevel,
+            HyperspaceLevel = GameSession.MaximumHyperspaceLevel,
+            LastDecisionTurnNumber = session.State.TurnNumber,
+            IsDestinationUncommitted = true,
+            ShipStacks = [new ShipStackState { ForceId = "force-red", ShipCount = 3 }]
+        };
+        session.State.WarpJourneys.Add(journey);
+
+        var decision = Assert.Single(session.GetUndeclaredWarpJourneyDecisions());
+        var destinations = session.GetUndeclaredWarpJourneyDestinations(
+            journey.Id,
+            GameSession.MaximumHyperspaceLevel);
+
+        Assert.True(decision.MustArrive);
+        Assert.NotEmpty(destinations);
+        Assert.Throws<GameActionException>(() => session.ContinueUndeclaredWarpJourney(journey.Id));
+        session.ArriveUndeclaredWarpJourney(journey.Id, destinations[0].StarId);
+
+        Assert.DoesNotContain(session.State.WarpJourneys, candidate => candidate.Id == journey.Id);
+    }
+
+    [Fact]
+    public void AiLaunchesUndeclaredWarpAndContinuesWhenNoCurrentLevelDestinationExists()
+    {
+        var session = CreateSession(
+            sameSectorDestination: false,
+            allowUndeclaredWarpDestinations: true);
+        var seat = session.State.Seats.Find(candidate => candidate.SeatNumber == 1)!;
+        seat.IsAi = true;
+        seat.StrategyId = AiStrategyIds.Balanced;
+        var ai = new AiPlayerController(new Random(17));
+
+        var launch = ai.PlayOneAction(session);
+
+        Assert.Contains("into hyperspace", launch.Description);
+        var journey = Assert.Single(session.State.WarpJourneys);
+        Assert.True(journey.IsDestinationUncommitted);
+        Assert.Empty(session.GetUndeclaredWarpJourneyDestinations(journey.Id, 1));
+
+        var continuation = ai.PlayOneAction(session);
+
+        Assert.Contains("continues", continuation.Description);
+        Assert.Equal(2, journey.HyperspaceLevel);
+    }
+
+    [Fact]
     public void DepartureTravelsAndArrivesAutomaticallyAfterCalculatedTurns()
     {
         var session = CreateSession(sameSectorDestination: false);
@@ -436,7 +577,8 @@ public sealed class GameSessionTests
         bool neutralHasResources = true,
         int initialRedNeutralShips = 0,
         int redStartingShips = 10,
-        int blueStartingShips = 10)
+        int blueStartingShips = 10,
+        bool allowUndeclaredWarpDestinations = false)
     {
         var firstSector = new SectorDefinition { Id = "sector-a", Row = 0, Column = 0 };
         var middleSector = sameSectorDestination
@@ -553,7 +695,11 @@ public sealed class GameSessionTests
                 .TeamId = "Red";
         }
 
-        var state = new GameSetupService().CreateNewGame(scenario, "test-variant", 2);
+        var state = new GameSetupService().CreateNewGame(
+            scenario,
+            "test-variant",
+            2,
+            allowUndeclaredWarpDestinations);
         if (blueAlliedWithRed)
         {
             state.Forces.Add(new GameForceState

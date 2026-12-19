@@ -60,9 +60,23 @@ public sealed class AiPlayerController
             }
         }
 
+        var undeclaredJourney = session.GetUndeclaredWarpJourneyDecisions().FirstOrDefault();
+        if (undeclaredJourney != null)
+        {
+            return ResolveUndeclaredJourney(session, force, strategyId, undeclaredJourney);
+        }
+
         var move = ChooseDeparture(session, force, strategyId);
         if (move != null)
         {
+            if (state.AllowUndeclaredWarpDestinations)
+            {
+                session.LaunchUndeclaredWarpJourney(move.Departure, move.ShipCount);
+                return new AiMove(
+                    strategyId,
+                    $"sends {move.ShipCount} ships from {move.Departure.OriginStarName} into hyperspace");
+            }
+
             session.Depart(move.Departure, move.Destination.StarId, move.ShipCount);
             return new AiMove(
                 strategyId,
@@ -72,6 +86,99 @@ public sealed class AiPlayerController
 
         session.FinishCurrentForceTurn();
         return new AiMove(strategyId, $"finishes {force.Name}'s movement");
+    }
+
+    private AiMove ResolveUndeclaredJourney(
+        GameSession session,
+        GameForceState force,
+        string strategyId,
+        UndeclaredWarpJourneyOption journey)
+    {
+        var currentDestinations = session.GetUndeclaredWarpJourneyDestinations(
+            journey.JourneyId,
+            journey.HyperspaceLevel);
+        var currentScore = GetBestArrivalScore(
+            session.State,
+            force,
+            strategyId,
+            currentDestinations,
+            journey.ShipCount);
+        var shouldContinue = false;
+        if (!journey.MustArrive && journey.HyperspaceLevel < GameSession.MaximumHyperspaceLevel)
+        {
+            var nextDestinations = session.GetUndeclaredWarpJourneyDestinations(
+                journey.JourneyId,
+                journey.HyperspaceLevel + 1);
+            if (currentDestinations.Count == 0)
+            {
+                shouldContinue = true;
+            }
+            else if (nextDestinations.Count > 0)
+            {
+                shouldContinue = strategyId == AiStrategyIds.Random
+                    ? _random.Next(2) == 0
+                    : GetBestArrivalScore(
+                          session.State,
+                          force,
+                          strategyId,
+                          nextDestinations,
+                          journey.ShipCount)
+                      + GetStrategyProfile(strategyId).WarpContinuationBias
+                      > currentScore;
+            }
+        }
+
+        if (shouldContinue)
+        {
+            session.ContinueUndeclaredWarpJourney(journey.JourneyId);
+            return new AiMove(
+                strategyId,
+                $"continues {journey.JourneyId} to hyperspace level {journey.HyperspaceLevel + 1}");
+        }
+
+        var destination = strategyId == AiStrategyIds.Random
+            ? currentDestinations[_random.Next(currentDestinations.Count)]
+            : currentDestinations
+                .OrderByDescending(option =>
+                    ScoreDestination(
+                        session.State,
+                        force,
+                        strategyId,
+                        option.StarId,
+                        journey.ShipCount,
+                        option.TravelTimeTurns)
+                    - Math.Max(
+                        0,
+                        GetOpposingShips(session.State, option.StarId, force) - journey.ShipCount + 1) * 100)
+                .ThenBy(option => option.StarName, StringComparer.OrdinalIgnoreCase)
+                .First();
+        session.ArriveUndeclaredWarpJourney(journey.JourneyId, destination.StarId);
+        return new AiMove(
+            strategyId,
+            $"emerges {journey.JourneyId} from hyperspace at {destination.StarName}");
+    }
+
+    private static int GetBestArrivalScore(
+        GameState state,
+        GameForceState force,
+        string strategyId,
+        IReadOnlyList<DestinationOption> destinations,
+        int shipCount)
+    {
+        if (destinations.Count == 0)
+        {
+            return int.MinValue;
+        }
+
+        return destinations.Max(option =>
+            ScoreDestination(
+                state,
+                force,
+                strategyId,
+                option.StarId,
+                shipCount,
+                option.TravelTimeTurns)
+            - Math.Max(0, GetOpposingShips(state, option.StarId, force) - shipCount + 1) * 100);
     }
 
     private AiMove PlaceSurrenderedFleet(GameSession session, string strategyId)
@@ -544,11 +651,11 @@ public sealed class AiPlayerController
     private static AiStrategyProfile GetStrategyProfile(string strategyId) =>
         strategyId switch
         {
-            AiStrategyIds.Aggressive => new(1, 6, 8, 150, 500),
-            AiStrategyIds.Defensive => new(8, 38, 18, 400, 300),
-            AiStrategyIds.Expansionist => new(2, 10, 50, 180, 400),
-            AiStrategyIds.Random => new(3, 18, 24, 250, 450),
-            _ => new(4, 24, 30, 300, 375)
+            AiStrategyIds.Aggressive => new(1, 6, 8, 150, 500, -30),
+            AiStrategyIds.Defensive => new(8, 38, 18, 400, 300, -5),
+            AiStrategyIds.Expansionist => new(2, 10, 50, 180, 400, 35),
+            AiStrategyIds.Random => new(3, 18, 24, 250, 450, 0),
+            _ => new(4, 24, 30, 300, 375, 12)
         };
 
     private sealed record AiStrategyProfile(
@@ -556,7 +663,8 @@ public sealed class AiPlayerController
         int HomeDefenseWeight,
         int ReinforcementValue,
         int HomeRecoveryBonus,
-        int EnemyHomeAttackBonus);
+        int EnemyHomeAttackBonus,
+        int WarpContinuationBias);
 
     private static int GetOpposingShips(GameState state, string starId, GameForceState force)
     {

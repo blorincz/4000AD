@@ -5,7 +5,11 @@ namespace Game.Engine;
 
 public sealed class GameSetupService
 {
-    public GameState CreateNewGame(ScenarioData scenarioData, string variantId, int playerCount)
+    public GameState CreateNewGame(
+        ScenarioData scenarioData,
+        string variantId,
+        int playerCount,
+        bool allowUndeclaredWarpDestinations = true)
     {
         var errors = new List<string>();
         var variant = scenarioData.Variants.Variants.Find(candidate => candidate.Id == variantId);
@@ -157,6 +161,7 @@ public sealed class GameSetupService
             VariantId = variant.Id,
             VariantName = variant.Name,
             PlayerCount = playerCount,
+            AllowUndeclaredWarpDestinations = allowUndeclaredWarpDestinations,
             TurnNumber = 0,
             PhaseId = "setup",
             Seats = Enumerable.Range(1, playerCount)

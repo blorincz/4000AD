@@ -85,6 +85,7 @@ public sealed class GameReplayRecorder
             VariantId = state.VariantId,
             VariantName = state.VariantName,
             PlayerCount = state.PlayerCount,
+            AllowUndeclaredWarpDestinations = state.AllowUndeclaredWarpDestinations,
             TurnNumber = state.TurnNumber,
             PhaseId = state.PhaseId,
             CurrentSeatNumber = state.CurrentSeatNumber,

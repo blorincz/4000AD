@@ -7,6 +7,7 @@ public sealed class GameState
     public string VariantId { get; init; } = string.Empty;
     public string VariantName { get; init; } = string.Empty;
     public int PlayerCount { get; init; }
+    public bool AllowUndeclaredWarpDestinations { get; init; }
     public int TurnNumber { get; set; }
     public string PhaseId { get; set; } = "setup";
     public int? CurrentSeatNumber { get; set; }
@@ -79,9 +80,12 @@ public sealed class WarpJourneyState
     public int WarpNumber { get; init; }
     public string OriginStarId { get; init; } = string.Empty;
     public string DestinationStarId { get; set; } = string.Empty;
-    public int TravelTimeTurns { get; init; }
+    public int TravelTimeTurns { get; set; }
     public int HyperspaceLevel { get; set; }
     public int LastAdvancedTurnNumber { get; set; }
+    public int LastDecisionTurnNumber { get; set; }
+    public bool IsDestinationUncommitted { get; set; }
+    public bool IsArrivalPendingResolution { get; set; }
     public bool IsArrivalBlockedByCombat { get; set; }
     public List<ShipStackState> ShipStacks { get; init; } = [];
 }

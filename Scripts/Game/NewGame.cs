@@ -15,6 +15,7 @@ public partial class NewGame : Control
     private const int AiTurnLimitIncrement = 100;
     public static string LaunchVariantId { get; set; } = "variant-3";
     public static int LaunchPlayerCount { get; set; } = 2;
+    public static bool LaunchUndeclaredWarpDestinations { get; set; } = true;
     public static IReadOnlyList<GameSeatLaunchConfiguration> LaunchSeatConfigurations { get; set; } =
     [
         new(false, AiStrategyIds.Random),
@@ -33,10 +34,15 @@ public partial class NewGame : Control
     private Button _continueAiButton;
     private VBoxContainer _specialActionBar;
     private HBoxContainer _combatActionRow;
+    private HBoxContainer _warpActionRow;
     private HBoxContainer _surrenderActionRow;
     private OptionButton _blockedArrivalSelector;
     private OptionButton _redirectDestinationSelector;
     private Button _redirectButton;
+    private OptionButton _undeclaredJourneySelector;
+    private OptionButton _undeclaredDestinationSelector;
+    private Button _emergeWarpButton;
+    private Button _continueWarpButton;
     private OptionButton _surrenderJourneySelector;
     private OptionButton _surrenderDestinationSelector;
     private Button _placeSurrenderedFleetButton;
@@ -52,6 +58,8 @@ public partial class NewGame : Control
     private string _lastSavedReplayPath = string.Empty;
     private readonly List<string> _blockedJourneyIds = [];
     private readonly List<string> _redirectDestinationIds = [];
+    private readonly List<string> _undeclaredJourneyIds = [];
+    private readonly List<string> _undeclaredDestinationIds = [];
     private readonly List<string> _surrenderJourneyIds = [];
     private readonly List<string> _surrenderDestinationIds = [];
 
@@ -221,6 +229,42 @@ public partial class NewGame : Control
         _redirectButton.Pressed += RedirectTiedArrival;
         _combatActionRow.AddChild(_redirectButton);
 
+        _warpActionRow = new HBoxContainer { Visible = false };
+        _warpActionRow.AddThemeConstantOverride("separation", 8);
+        _specialActionBar.AddChild(_warpActionRow);
+        _warpActionRow.AddChild(new Label
+        {
+            Text = "Undeclared warp",
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _undeclaredJourneySelector = new OptionButton { CustomMinimumSize = new Vector2(220, 40) };
+        _undeclaredJourneySelector.ItemSelected += index =>
+        {
+            PopulateUndeclaredDestinations((int)index);
+            RefreshUndeclaredWarpHighlights();
+        };
+        _warpActionRow.AddChild(_undeclaredJourneySelector);
+        _undeclaredDestinationSelector = new OptionButton
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(220, 40)
+        };
+        _warpActionRow.AddChild(_undeclaredDestinationSelector);
+        _emergeWarpButton = new Button
+        {
+            Text = "Arrive",
+            CustomMinimumSize = new Vector2(100, 40)
+        };
+        _emergeWarpButton.Pressed += ArriveUndeclaredWarpJourney;
+        _warpActionRow.AddChild(_emergeWarpButton);
+        _continueWarpButton = new Button
+        {
+            Text = "Continue",
+            CustomMinimumSize = new Vector2(110, 40)
+        };
+        _continueWarpButton.Pressed += ContinueUndeclaredWarpJourney;
+        _warpActionRow.AddChild(_continueWarpButton);
+
         _surrenderActionRow = new HBoxContainer();
         _surrenderActionRow.AddThemeConstantOverride("separation", 8);
         _specialActionBar.AddChild(_surrenderActionRow);
@@ -250,7 +294,8 @@ public partial class NewGame : Control
         var initialState = new GameSetupService().CreateNewGame(
             scenarioData,
             LaunchVariantId,
-            LaunchPlayerCount);
+            LaunchPlayerCount,
+            LaunchUndeclaredWarpDestinations);
         if (LaunchSeatConfigurations.Count != initialState.Seats.Count)
         {
             throw new InvalidOperationException(
@@ -276,6 +321,12 @@ public partial class NewGame : Control
 
         _session = new GameSession(scenarioData, initialState);
         _session.Start();
+        _makeJourneyButton.Text = initialState.AllowUndeclaredWarpDestinations
+            ? "Enter Hyperspace"
+            : "Make Journey";
+        _actionPrompt.Text = initialState.AllowUndeclaredWarpDestinations
+            ? "Select an origin and ship count, then enter hyperspace."
+            : "Select an origin, then a destination.";
         _gameTitle.Text =
             $"{scenarioData.Scenario.Name} | {_session.State.VariantName} | {_session.State.PlayerCount} players";
         _replayRecorder = new GameReplayRecorder(_session.State);
@@ -309,6 +360,7 @@ public partial class NewGame : Control
         }
 
         var destinations = _selectedDeparture == null
+            || _session.State.AllowUndeclaredWarpDestinations
             ? []
             : _session.GetValidDestinations(_selectedDeparture.OriginStarId);
         var selectedDestination = destinations.FirstOrDefault(destination => destination.StarId == starId);
@@ -354,7 +406,13 @@ public partial class NewGame : Control
 
     private void MakeJourney()
     {
-        if (_selectedDeparture == null || _selectedDestination == null || _shipCount.Value < 1)
+        if (_selectedDeparture == null || _shipCount.Value < 1)
+        {
+            return;
+        }
+
+        var useUndeclaredDestinationRule = _session.State.AllowUndeclaredWarpDestinations;
+        if (!useUndeclaredDestinationRule && _selectedDestination == null)
         {
             return;
         }
@@ -366,9 +424,19 @@ public partial class NewGame : Control
             var forceName = _session.State.Forces
                 .Find(force => force.Id == _selectedDeparture.ForceId)?.Name ?? "The force";
             var originName = _selectedDeparture.OriginStarName;
-            var destinationName = _selectedDestination.StarName;
-            _session.Depart(_selectedDeparture, _selectedDestination.StarId, shipCount);
-            CaptureReplayAction($"{forceName} sends {shipCount} ships from {originName} to {destinationName}");
+            var destinationName = _selectedDestination?.StarName;
+            if (useUndeclaredDestinationRule)
+            {
+                _session.LaunchUndeclaredWarpJourney(_selectedDeparture, shipCount);
+            }
+            else
+            {
+                _session.Depart(_selectedDeparture, _selectedDestination.StarId, shipCount);
+            }
+
+            CaptureReplayAction(useUndeclaredDestinationRule
+                ? $"{forceName} sends {shipCount} ships from {originName} into hyperspace"
+                : $"{forceName} sends {shipCount} ships from {originName} to {destinationName}");
             ScheduleConfiguredAiTurn();
             var actionMessage = GetActionFeedback(previousEventCount);
             ClearSelection();
@@ -712,13 +780,18 @@ public partial class NewGame : Control
             && _session.State.PhaseId == "movement"
             && !IsCurrentSeatAi();
         var hasBlockedArrival = canMove && _session.GetCombatBlockedArrivals().Count > 0;
-        _endMoveButton.Disabled = !canMove || hasBlockedArrival;
+        var hasUndeclaredWarpDecision = canMove
+            && _session.GetUndeclaredWarpJourneyDecisions().Count > 0;
+        _endMoveButton.Disabled = !canMove || hasBlockedArrival || hasUndeclaredWarpDecision;
         _shipCount.Editable = canMove && _selectedDeparture != null;
         _makeJourneyButton.Disabled = !canMove
             || _selectedDeparture == null
-            || _selectedDestination == null
+            || (!_session.State.AllowUndeclaredWarpDestinations && _selectedDestination == null)
             || _shipCount.Value < 1;
-        RefreshSpecialActionControls(hasBlockedArrival, isSurrenderPlacement);
+        RefreshSpecialActionControls(
+            hasBlockedArrival,
+            hasUndeclaredWarpDecision,
+            isSurrenderPlacement);
 
         if (_board != null)
         {
@@ -731,7 +804,15 @@ public partial class NewGame : Control
                     _board.AvailableGameOriginStarIds.Add(departure.OriginStarId);
                 }
 
-                if (_selectedDeparture != null)
+                if (hasUndeclaredWarpDecision)
+                {
+                    foreach (var destinationId in _undeclaredDestinationIds)
+                    {
+                        _board.AvailableGameDestinationStarIds.Add(destinationId);
+                    }
+                }
+                else if (_selectedDeparture != null
+                    && !_session.State.AllowUndeclaredWarpDestinations)
                 {
                     foreach (var destination in _session.GetValidDestinations(_selectedDeparture.OriginStarId))
                     {
@@ -748,17 +829,23 @@ public partial class NewGame : Control
                 ? _session.State.ResultMessage
                 : hasBlockedArrival
                     ? "The arrival is tied. Redirect it to another star in the same sector."
+                    : hasUndeclaredWarpDecision
+                        ? "Choose where to emerge or continue each journey; a warp at level 7 must arrive."
                     : isSurrenderPlacement
                         ? "Place each surrendered fleet at a star."
                         : !canMove
                             ? "Movement is not available in the current phase."
                             : _selectedDeparture == null
-                                ? "Select an origin star, then a destination."
-                                : _selectedDestination == null
+                                ? _session.State.AllowUndeclaredWarpDestinations
+                                    ? "Select an origin and ship count, then enter hyperspace."
+                                    : "Select an origin star, then a destination."
+                                : !_session.State.AllowUndeclaredWarpDestinations && _selectedDestination == null
                                     ? $"Select a destination from {_selectedDeparture.OriginStarName} and choose the ship count in either order."
                                     : _shipCount.Value < 1
                                         ? "Choose at least one ship to make the journey."
-                                        : "Choose the ship count and make the journey.");
+                                        : _session.State.AllowUndeclaredWarpDestinations
+                                            ? "Choose the ship count and enter hyperspace."
+                                            : "Choose the ship count and make the journey.");
     }
 
     private void UpdatePlayerStatusSummary()
@@ -797,13 +884,36 @@ public partial class NewGame : Control
         _playerStatusSummary.Text = string.Join("    |    ", summaries);
     }
 
-    private void RefreshSpecialActionControls(bool hasBlockedArrival, bool isSurrenderPlacement)
+    private void RefreshSpecialActionControls(
+        bool hasBlockedArrival,
+        bool hasUndeclaredWarpDecision,
+        bool isSurrenderPlacement)
     {
         var showCombat = hasBlockedArrival;
+        var showUndeclaredWarp = hasUndeclaredWarpDecision && !IsCurrentSeatAi();
         var showSurrender = isSurrenderPlacement && !IsCurrentSeatAi();
-        _specialActionBar.Visible = showCombat || showSurrender;
+        _specialActionBar.Visible = showCombat || showUndeclaredWarp || showSurrender;
         _combatActionRow.Visible = showCombat;
+        _warpActionRow.Visible = showUndeclaredWarp;
         _surrenderActionRow.Visible = showSurrender;
+
+        if (showUndeclaredWarp)
+        {
+            _undeclaredJourneyIds.Clear();
+            _undeclaredJourneySelector.Clear();
+            foreach (var journey in _session.GetUndeclaredWarpJourneyDecisions())
+            {
+                _undeclaredJourneyIds.Add(journey.JourneyId);
+                _undeclaredJourneySelector.AddItem(
+                    $"{journey.JourneyId}, level {journey.HyperspaceLevel}, {journey.ShipCount} ships");
+            }
+
+            if (_undeclaredJourneyIds.Count > 0)
+            {
+                _undeclaredJourneySelector.Selected = 0;
+                PopulateUndeclaredDestinations(0);
+            }
+        }
 
         if (showCombat)
         {
@@ -838,6 +948,122 @@ public partial class NewGame : Control
                 _surrenderJourneySelector.Selected = 0;
                 PopulateSurrenderDestinations(0);
             }
+        }
+    }
+
+    private void PopulateUndeclaredDestinations(int journeyIndex)
+    {
+        _undeclaredDestinationIds.Clear();
+        _undeclaredDestinationSelector.Clear();
+        if (journeyIndex < 0 || journeyIndex >= _undeclaredJourneyIds.Count)
+        {
+            _emergeWarpButton.Disabled = true;
+            _continueWarpButton.Disabled = true;
+            return;
+        }
+
+        var journeyId = _undeclaredJourneyIds[journeyIndex];
+        var journey = _session.State.WarpJourneys.Find(candidate => candidate.Id == journeyId);
+        if (journey == null)
+        {
+            _emergeWarpButton.Disabled = true;
+            _continueWarpButton.Disabled = true;
+            return;
+        }
+
+        foreach (var destination in _session.GetUndeclaredWarpJourneyDestinations(
+                     journeyId,
+                     journey.HyperspaceLevel))
+        {
+            _undeclaredDestinationIds.Add(destination.StarId);
+            _undeclaredDestinationSelector.AddItem(
+                $"{destination.StarName} ({destination.TravelTimeTurns})");
+        }
+
+        if (_undeclaredDestinationIds.Count > 0)
+        {
+            _undeclaredDestinationSelector.Selected = 0;
+        }
+
+        _emergeWarpButton.Disabled = _undeclaredDestinationIds.Count == 0;
+        _continueWarpButton.Disabled = journey.HyperspaceLevel >= GameSession.MaximumHyperspaceLevel;
+        RefreshUndeclaredWarpHighlights();
+    }
+
+    private void RefreshUndeclaredWarpHighlights()
+    {
+        if (_board == null)
+        {
+            return;
+        }
+
+        _board.AvailableGameDestinationStarIds.Clear();
+        foreach (var destinationId in _undeclaredDestinationIds)
+        {
+            _board.AvailableGameDestinationStarIds.Add(destinationId);
+        }
+
+        var destinationIndex = (int)_undeclaredDestinationSelector.Selected;
+        _board.SelectedGameDestinationStarId = destinationIndex >= 0
+            && destinationIndex < _undeclaredDestinationIds.Count
+                ? _undeclaredDestinationIds[destinationIndex]
+                : string.Empty;
+        _board.QueueRedraw();
+    }
+
+    private void ArriveUndeclaredWarpJourney()
+    {
+        var journeyIndex = (int)_undeclaredJourneySelector.Selected;
+        var destinationIndex = (int)_undeclaredDestinationSelector.Selected;
+        if (journeyIndex < 0 || journeyIndex >= _undeclaredJourneyIds.Count
+            || destinationIndex < 0 || destinationIndex >= _undeclaredDestinationIds.Count)
+        {
+            return;
+        }
+
+        var journeyId = _undeclaredJourneyIds[journeyIndex];
+        var destinationId = _undeclaredDestinationIds[destinationIndex];
+        var destinationName = _session.State.Stars.Find(star => star.Id == destinationId)?.Name ?? destinationId;
+        var previousEventCount = _session.State.Events.Count;
+        try
+        {
+            _session.ArriveUndeclaredWarpJourney(journeyId, destinationId);
+            CaptureReplayAction($"{journeyId} emerges from hyperspace at {destinationName}");
+            ScheduleConfiguredAiTurn();
+            ClearSelection();
+            _board.DisplayState = _session.State;
+            _board.QueueRedraw();
+            RefreshInteractionState(GetActionFeedback(previousEventCount) ?? "Journey arrived.");
+        }
+        catch (GameActionException exception)
+        {
+            RefreshInteractionState(exception.Message);
+        }
+    }
+
+    private void ContinueUndeclaredWarpJourney()
+    {
+        var journeyIndex = (int)_undeclaredJourneySelector.Selected;
+        if (journeyIndex < 0 || journeyIndex >= _undeclaredJourneyIds.Count)
+        {
+            return;
+        }
+
+        var journeyId = _undeclaredJourneyIds[journeyIndex];
+        var previousEventCount = _session.State.Events.Count;
+        try
+        {
+            _session.ContinueUndeclaredWarpJourney(journeyId);
+            CaptureReplayAction($"{journeyId} continues through hyperspace");
+            ScheduleConfiguredAiTurn();
+            ClearSelection();
+            _board.DisplayState = _session.State;
+            _board.QueueRedraw();
+            RefreshInteractionState(GetActionFeedback(previousEventCount) ?? "Journey continues.");
+        }
+        catch (GameActionException exception)
+        {
+            RefreshInteractionState(exception.Message);
         }
     }
 

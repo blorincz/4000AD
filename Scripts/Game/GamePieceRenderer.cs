@@ -8,6 +8,7 @@ public static class GamePieceRenderer
 {
     private const int WarpHoleCount = 12;
     private const int WarpOutlinePointCount = 48;
+    private const float ShipHaloAlpha = 0.4f;
 
     private static readonly Vector2[] RegularShipShape =
     [
@@ -62,6 +63,14 @@ public static class GamePieceRenderer
         var shape = representsFiveShips ? FiveShipShape : RegularShipShape;
         var rotation = directionToStar.Angle() + Mathf.Pi / 2;
         var lengthScale = representsFiveShips ? 1.2f : 1.0f;
+        var haloRadius = size * (representsFiveShips ? 0.68f : 0.56f);
+        canvas.DrawCircle(
+            center,
+            haloRadius,
+            new Color(1, 1, 1, ShipHaloAlpha),
+            true,
+            -1,
+            true);
         var points = TransformShape(shape, center, size, rotation, lengthScale);
         canvas.DrawColoredPolygon(points, color);
         var noseShape = representsFiveShips ? FiveShipNoseShape : RegularShipNoseShape;

@@ -47,6 +47,12 @@ public sealed class AiPlayerController
         }
 
         var force = FindForce(state, state.CurrentForceId);
+        var diceBattle = session.GetPendingDiceBattle();
+        if (diceBattle != null)
+        {
+            return ResolveDiceBattle(session, force, strategyId, diceBattle);
+        }
+
         var blockedArrival = session.GetCombatBlockedArrivals().FirstOrDefault();
         if (blockedArrival != null)
         {
@@ -156,6 +162,47 @@ public sealed class AiPlayerController
         return new AiMove(
             strategyId,
             $"emerges {journey.JourneyId} from hyperspace at {destination.StarName}");
+    }
+
+    private AiMove ResolveDiceBattle(
+        GameSession session,
+        GameForceState force,
+        string strategyId,
+        DiceBattleOption battle)
+    {
+        var shouldRetreat = battle.RetreatDestinations.Count > 0
+            && strategyId switch
+            {
+                AiStrategyIds.Random => _random.Next(2) == 0,
+                AiStrategyIds.Aggressive or AiStrategyIds.Expansionist => false,
+                AiStrategyIds.Defensive => battle.AttackingShipCount <= battle.DefendingShipCount,
+                _ => battle.AttackingShipCount * 4 < battle.DefendingShipCount * 3
+            };
+        if (!shouldRetreat)
+        {
+            session.ContinueDiceBattle();
+            return new AiMove(
+                strategyId,
+                $"continues the battle at {battle.DestinationStarName} after round {battle.RoundNumber}");
+        }
+
+        var destination = strategyId == AiStrategyIds.Random
+            ? battle.RetreatDestinations[_random.Next(battle.RetreatDestinations.Count)]
+            : battle.RetreatDestinations
+                .OrderByDescending(option =>
+                    ScoreDestination(
+                        session.State,
+                        force,
+                        strategyId,
+                        option.StarId,
+                        battle.AttackingShipCount,
+                        option.TravelTimeTurns))
+                .ThenBy(option => option.StarName, StringComparer.OrdinalIgnoreCase)
+                .First();
+        session.RetreatFromDiceBattle(destination.StarId);
+        return new AiMove(
+            strategyId,
+            $"retreats from the battle at {battle.DestinationStarName} to {destination.StarName}");
     }
 
     private static int GetBestArrivalScore(

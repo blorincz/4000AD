@@ -86,12 +86,14 @@ public sealed class GameReplayRecorder
             VariantName = state.VariantName,
             PlayerCount = state.PlayerCount,
             AllowUndeclaredWarpDestinations = state.AllowUndeclaredWarpDestinations,
+            UseDiceBattleResolution = state.UseDiceBattleResolution,
             TurnNumber = state.TurnNumber,
             PhaseId = state.PhaseId,
             CurrentSeatNumber = state.CurrentSeatNumber,
             CurrentForceIndex = state.CurrentForceIndex,
             CurrentForceId = state.CurrentForceId,
             NextWarpJourneyNumber = state.NextWarpJourneyNumber,
+            NextBattleNumber = state.NextBattleNumber,
             PendingEliminationForceId = state.PendingEliminationForceId,
             WinnerId = state.WinnerId,
             WinnerName = state.WinnerName,
@@ -100,6 +102,7 @@ public sealed class GameReplayRecorder
             Forces = state.Forces,
             Stars = state.Stars,
             WarpJourneys = state.WarpJourneys,
+            PendingBattles = state.PendingBattles,
             RulePolicies = state.RulePolicies
         };
         var json = JsonSerializer.Serialize(stateWithoutEvents, ReplayJson.Options);

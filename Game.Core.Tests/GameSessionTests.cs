@@ -318,6 +318,196 @@ public sealed class GameSessionTests
     }
 
     [Fact]
+    public void DiceBattleShowsEachRoundAndCanEliminateBothForces()
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 2,
+            useDiceBattleResolution: true,
+            battleRandom: new SequenceRandom(6, 1, 1, 6, 4, 4));
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+
+        session.Depart(departure, destination.StarId, 2);
+
+        var firstRound = Assert.IsType<DiceBattleOption>(session.GetPendingDiceBattle());
+        Assert.Equal(1, firstRound.RoundNumber);
+        Assert.Equal(1, firstRound.AttackingShipCount);
+        Assert.Equal(1, firstRound.DefendingShipCount);
+        Assert.Contains("6 vs 1 attacker wins", firstRound.RoundSummaries[0]);
+        Assert.Contains("1 vs 6 attacker lost", firstRound.RoundSummaries[0]);
+        Assert.Contains(
+            firstRound.RetreatDestinations,
+            option => option.StarId == "neutral-alternate");
+
+        session.ContinueDiceBattle();
+
+        Assert.Null(session.GetPendingDiceBattle());
+        Assert.Empty(session.State.WarpJourneys);
+        Assert.Empty(session.State.Stars.Find(star => star.Id == "neutral")!.ShipStacks);
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "dice-battle-mutual-destruction");
+    }
+
+    [Fact]
+    public void DiceBattleRetreatUsesTheEscapeRoundAndLeavesDefendersIntact()
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 2,
+            useDiceBattleResolution: true,
+            battleRandom: new SequenceRandom(1, 2, 6, 1, 1, 6));
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+        session.Depart(departure, destination.StarId, 3);
+
+        Assert.Throws<GameActionException>(() => session.RetreatFromDiceBattle("home-red"));
+        session.RetreatFromDiceBattle("neutral-alternate");
+
+        var retreatStar = session.State.Stars.Find(star => star.Id == "neutral-alternate")!;
+        Assert.Equal(1, Assert.Single(retreatStar.ShipStacks).ShipCount);
+        Assert.Equal("force-red", retreatStar.ControllerForceId);
+        Assert.Equal(
+            1,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "neutral")!.ShipStacks).ShipCount);
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "dice-battle-retreated");
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "dice-battle-round"
+                && gameEvent.Message.Contains("retreat round 2", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1, 6)]
+    [InlineData(4, 4)]
+    public void DiceBattleRetreatFailsWhenAnAttackerLosesOrTies(int retreatAttackRoll, int retreatDefenseRoll)
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 2,
+            useDiceBattleResolution: true,
+            battleRandom: new SequenceRandom(1, 2, 6, 1, retreatAttackRoll, retreatDefenseRoll));
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+        session.Depart(departure, destination.StarId, 2);
+
+        session.RetreatFromDiceBattle("neutral-alternate");
+
+        Assert.Empty(session.State.WarpJourneys);
+        Assert.Empty(session.State.Stars.Find(star => star.Id == "neutral-alternate")!.ShipStacks);
+        Assert.Equal(
+            1,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "neutral")!.ShipStacks).ShipCount);
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "dice-battle-retreat-failed");
+    }
+
+    [Fact]
+    public void DiceBattleDoesNotOfferAnOccupiedRetreatStar()
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 2,
+            useDiceBattleResolution: true,
+            battleRandom: new SequenceRandom(1, 2, 6, 1, 6, 1));
+        var alternateStar = session.State.Stars.Find(star => star.Id == "neutral-alternate")!;
+        alternateStar.ControllerForceId = "force-blue";
+        alternateStar.ShipStacks.Add(new ShipStackState { ForceId = "force-blue", ShipCount = 1 });
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+        session.Depart(departure, destination.StarId, 2);
+
+        var battle = Assert.IsType<DiceBattleOption>(session.GetPendingDiceBattle());
+
+        Assert.Empty(battle.RetreatDestinations);
+        Assert.Throws<GameActionException>(() => session.RetreatFromDiceBattle("neutral-alternate"));
+    }
+
+    [Fact]
+    public void DiceBattleDoesNotOfferARetreatStarWithADifferentColor()
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 2,
+            useDiceBattleResolution: true,
+            neutralAlternateDifferentColor: true,
+            battleRandom: new SequenceRandom(1, 2, 6, 1, 6, 1));
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+        session.Depart(departure, destination.StarId, 2);
+
+        var battle = Assert.IsType<DiceBattleOption>(session.GetPendingDiceBattle());
+
+        Assert.Empty(battle.RetreatDestinations);
+    }
+
+    [Fact]
+    public void AiAttackerAutomaticallyContinuesADiceBattleWhenAggressive()
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 2,
+            useDiceBattleResolution: true,
+            battleRandom: new SequenceRandom(1, 2, 6, 1, 6, 1));
+        var redSeat = session.State.Seats.Find(seat => seat.SeatNumber == 1)!;
+        redSeat.IsAi = true;
+        redSeat.StrategyId = AiStrategyIds.Aggressive;
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+        session.Depart(departure, destination.StarId, 2);
+
+        var move = new AiPlayerController(new Random(5)).PlayOneAction(session);
+
+        Assert.Contains("continues the battle", move.Description);
+        Assert.Null(session.GetPendingDiceBattle());
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "dice-battle-attacker-wins");
+    }
+
+    [Fact]
+    public void DefensiveAiRetreatsWhenOutnumberedAndEscapeIsAvailable()
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 3,
+            useDiceBattleResolution: true,
+            battleRandom: new SequenceRandom(1, 2, 6, 1, 6, 1));
+        var redSeat = session.State.Seats.Find(seat => seat.SeatNumber == 1)!;
+        redSeat.IsAi = true;
+        redSeat.StrategyId = AiStrategyIds.Defensive;
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+        session.Depart(departure, destination.StarId, 2);
+
+        var move = new AiPlayerController(new Random(5)).PlayOneAction(session);
+
+        Assert.Contains("retreats from the battle", move.Description);
+        Assert.Equal(
+            1,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "neutral-alternate")!.ShipStacks)
+                .ShipCount);
+    }
+
+    [Fact]
     public void PlayerSummaryIncludesLastMoveAndStarAndHyperspacePositions()
     {
         var session = CreateSession(sameSectorDestination: false);
@@ -578,13 +768,35 @@ public sealed class GameSessionTests
         int initialRedNeutralShips = 0,
         int redStartingShips = 10,
         int blueStartingShips = 10,
-        bool allowUndeclaredWarpDestinations = false)
+        bool allowUndeclaredWarpDestinations = false,
+        bool useDiceBattleResolution = false,
+        bool neutralAlternateDifferentColor = false,
+        Random? battleRandom = null)
     {
         var firstSector = new SectorDefinition { Id = "sector-a", Row = 0, Column = 0 };
         var middleSector = sameSectorDestination
             ? firstSector
             : new SectorDefinition { Id = "sector-b", Row = 0, Column = 1 };
         var lastSector = new SectorDefinition { Id = "sector-c", Row = 0, Column = 2 };
+        var starTypes = new List<StarTypeDefinition>
+        {
+            new()
+            {
+                Id = "type",
+                Name = "Test",
+                DisplayColor = "#FFFFFF"
+            }
+        };
+        if (neutralAlternateDifferentColor)
+        {
+            starTypes.Add(new StarTypeDefinition
+            {
+                Id = "other-type",
+                Name = "Other",
+                DisplayColor = "#000000"
+            });
+        }
+
         var scenario = new ScenarioData
         {
             Scenario = new ScenarioDefinition
@@ -600,12 +812,7 @@ public sealed class GameSessionTests
                 Sectors = new[] { firstSector, middleSector, lastSector }
                     .DistinctBy(sector => sector.Id)
                     .ToList(),
-                StarTypes = [new StarTypeDefinition
-                {
-                    Id = "type",
-                    Name = "Test",
-                    DisplayColor = "#FFFFFF"
-                }],
+                StarTypes = starTypes,
                 Stars =
                 [
                     CreateStar("home-red", "Red Home", firstSector.Id, isHomeStar: true),
@@ -615,7 +822,11 @@ public sealed class GameSessionTests
                         middleSector.Id,
                         hasPopulation: neutralHasPopulation,
                         hasResources: neutralHasResources),
-                    CreateStar("neutral-alternate", "Neutral Alternate", middleSector.Id),
+                    CreateStar(
+                        "neutral-alternate",
+                        "Neutral Alternate",
+                        middleSector.Id,
+                        starTypeId: neutralAlternateDifferentColor ? "other-type" : "type"),
                     CreateStar("home-blue", "Blue Home", lastSector.Id, isHomeStar: true)
                 ]
             },
@@ -699,7 +910,8 @@ public sealed class GameSessionTests
             scenario,
             "test-variant",
             2,
-            allowUndeclaredWarpDestinations);
+            allowUndeclaredWarpDestinations,
+            useDiceBattleResolution);
         if (blueAlliedWithRed)
         {
             state.Forces.Add(new GameForceState
@@ -737,7 +949,7 @@ public sealed class GameSessionTests
         AddInitialWarpJourneys(state, "force-red", initialRedWarpShips);
         AddInitialWarpJourneys(state, "force-blue", initialBlueWarpShips);
 
-        var session = new GameSession(scenario, state);
+        var session = new GameSession(scenario, state, battleRandom);
         session.Start();
         return session;
     }
@@ -768,6 +980,7 @@ public sealed class GameSessionTests
                 });
             }
         }
+
     }
 
     private static StarDefinition CreateStar(
@@ -776,17 +989,40 @@ public sealed class GameSessionTests
         string sectorId,
         bool isHomeStar = false,
         bool hasPopulation = true,
-        bool hasResources = true)
+        bool hasResources = true,
+        string starTypeId = "type")
     {
         return new StarDefinition
         {
             Id = id,
             Name = name,
             SectorId = sectorId,
-            StarTypeId = "type",
+            StarTypeId = starTypeId,
             HasPopulation = hasPopulation,
             HasResources = hasResources,
             IsHomeStar = isHomeStar
         };
+    }
+
+    private sealed class SequenceRandom(params int[] values) : Random
+    {
+        private int _index;
+
+        public override int Next(int minValue, int maxValue)
+        {
+            if (_index >= values.Length)
+            {
+                throw new InvalidOperationException("The scripted random sequence is exhausted.");
+            }
+
+            var value = values[_index++];
+            if (value < minValue || value >= maxValue)
+            {
+                throw new InvalidOperationException(
+                    $"Scripted value {value} is outside [{minValue}, {maxValue}).");
+            }
+
+            return value;
+        }
     }
 }

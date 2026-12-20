@@ -13,6 +13,7 @@ public partial class MainMenu : Control
     private OptionButton _variantSelector;
     private OptionButton _playerCountSelector;
     private CheckBox _undeclaredWarpDestinationsToggle;
+    private CheckBox _diceBattleResolutionToggle;
     private VBoxContainer _playerRows;
     private OptionButton _replaySelector;
     private Button _newGameButton;
@@ -80,6 +81,13 @@ public partial class MainMenu : Control
                           "A journey must emerge when it reaches hyperspace level 7."
         };
         menu.AddChild(_undeclaredWarpDestinationsToggle);
+
+        _diceBattleResolutionToggle = new CheckBox
+        {
+            Text = "Dice battle rounds",
+            TooltipText = "Resolve combat one ship at a time with d6 rolls and attacker decisions between rounds."
+        };
+        menu.AddChild(_diceBattleResolutionToggle);
 
         _newGameButton = CreateMenuButton("New Game");
         _newGameButton.Pressed += StartNewGame;
@@ -291,6 +299,7 @@ public partial class MainMenu : Control
         NewGame.LaunchVariantId = _variants[variantIndex].Id;
         NewGame.LaunchPlayerCount = _playerCounts[playerCountIndex];
         NewGame.LaunchUndeclaredWarpDestinations = _undeclaredWarpDestinationsToggle.ButtonPressed;
+        NewGame.LaunchDiceBattleResolution = _diceBattleResolutionToggle.ButtonPressed;
         NewGame.LaunchSeatConfigurations = _seatRows
             .Select(row =>
             {

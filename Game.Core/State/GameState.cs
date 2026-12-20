@@ -8,12 +8,14 @@ public sealed class GameState
     public string VariantName { get; init; } = string.Empty;
     public int PlayerCount { get; init; }
     public bool AllowUndeclaredWarpDestinations { get; init; }
+    public bool UseDiceBattleResolution { get; init; }
     public int TurnNumber { get; set; }
     public string PhaseId { get; set; } = "setup";
     public int? CurrentSeatNumber { get; set; }
     public int CurrentForceIndex { get; set; } = -1;
     public string CurrentForceId { get; set; } = string.Empty;
     public int NextWarpJourneyNumber { get; set; } = 1;
+    public int NextBattleNumber { get; set; } = 1;
     public string PendingEliminationForceId { get; set; } = string.Empty;
     public string WinnerId { get; set; } = string.Empty;
     public string WinnerName { get; set; } = string.Empty;
@@ -22,6 +24,7 @@ public sealed class GameState
     public List<GameForceState> Forces { get; init; } = [];
     public List<GameStarState> Stars { get; init; } = [];
     public List<WarpJourneyState> WarpJourneys { get; init; } = [];
+    public List<GameBattleState> PendingBattles { get; init; } = [];
     public List<GameRulePolicyState> RulePolicies { get; init; } = [];
     public List<GameEventState> Events { get; init; } = [];
 }
@@ -87,7 +90,21 @@ public sealed class WarpJourneyState
     public bool IsDestinationUncommitted { get; set; }
     public bool IsArrivalPendingResolution { get; set; }
     public bool IsArrivalBlockedByCombat { get; set; }
+    public string ActiveBattleId { get; set; } = string.Empty;
     public List<ShipStackState> ShipStacks { get; init; } = [];
+}
+
+public sealed class GameBattleState
+{
+    public string Id { get; init; } = string.Empty;
+    public string AttackingForceId { get; init; } = string.Empty;
+    public string DestinationStarId { get; init; } = string.Empty;
+    public string RetreatDestinationStarId { get; set; } = string.Empty;
+    public List<string> AttackingJourneyIds { get; init; } = [];
+    public int RoundNumber { get; set; }
+    public bool HasStarted { get; set; }
+    public bool IsAwaitingAttackerDecision { get; set; }
+    public List<string> RoundSummaries { get; init; } = [];
 }
 
 public sealed class GameRulePolicyState

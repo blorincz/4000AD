@@ -16,6 +16,7 @@ public partial class NewGame : Control
     public static string LaunchVariantId { get; set; } = "variant-3";
     public static int LaunchPlayerCount { get; set; } = 2;
     public static bool LaunchUndeclaredWarpDestinations { get; set; } = true;
+    public static bool LaunchDiceBattleResolution { get; set; }
     public static IReadOnlyList<GameSeatLaunchConfiguration> LaunchSeatConfigurations { get; set; } =
     [
         new(false, AiStrategyIds.Random),
@@ -34,8 +35,13 @@ public partial class NewGame : Control
     private Button _continueAiButton;
     private VBoxContainer _specialActionBar;
     private HBoxContainer _combatActionRow;
+    private VBoxContainer _diceBattleActionRow;
     private HBoxContainer _warpActionRow;
     private HBoxContainer _surrenderActionRow;
+    private Label _diceBattleSummaryLabel;
+    private OptionButton _retreatDestinationSelector;
+    private Button _continueBattleButton;
+    private Button _retreatBattleButton;
     private OptionButton _blockedArrivalSelector;
     private OptionButton _redirectDestinationSelector;
     private Button _redirectButton;
@@ -62,6 +68,7 @@ public partial class NewGame : Control
     private readonly List<string> _undeclaredDestinationIds = [];
     private readonly List<string> _surrenderJourneyIds = [];
     private readonly List<string> _surrenderDestinationIds = [];
+    private readonly List<string> _retreatDestinationIds = [];
 
     public override void _Ready()
     {
@@ -229,6 +236,39 @@ public partial class NewGame : Control
         _redirectButton.Pressed += RedirectTiedArrival;
         _combatActionRow.AddChild(_redirectButton);
 
+        _diceBattleActionRow = new VBoxContainer { Visible = false };
+        _diceBattleActionRow.AddThemeConstantOverride("separation", 4);
+        _specialActionBar.AddChild(_diceBattleActionRow);
+        _diceBattleSummaryLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _diceBattleActionRow.AddChild(_diceBattleSummaryLabel);
+        var diceBattleControls = new HBoxContainer();
+        diceBattleControls.AddThemeConstantOverride("separation", 8);
+        _diceBattleActionRow.AddChild(diceBattleControls);
+        _continueBattleButton = new Button
+        {
+            Text = "Continue Battle",
+            CustomMinimumSize = new Vector2(150, 40)
+        };
+        _continueBattleButton.Pressed += ContinueDiceBattle;
+        diceBattleControls.AddChild(_continueBattleButton);
+        _retreatDestinationSelector = new OptionButton
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(200, 40)
+        };
+        diceBattleControls.AddChild(_retreatDestinationSelector);
+        _retreatBattleButton = new Button
+        {
+            Text = "Retreat",
+            CustomMinimumSize = new Vector2(110, 40)
+        };
+        _retreatBattleButton.Pressed += RetreatFromDiceBattle;
+        diceBattleControls.AddChild(_retreatBattleButton);
+
         _warpActionRow = new HBoxContainer { Visible = false };
         _warpActionRow.AddThemeConstantOverride("separation", 8);
         _specialActionBar.AddChild(_warpActionRow);
@@ -295,7 +335,8 @@ public partial class NewGame : Control
             scenarioData,
             LaunchVariantId,
             LaunchPlayerCount,
-            LaunchUndeclaredWarpDestinations);
+            LaunchUndeclaredWarpDestinations,
+            LaunchDiceBattleResolution);
         if (LaunchSeatConfigurations.Count != initialState.Seats.Count)
         {
             throw new InvalidOperationException(
@@ -640,6 +681,12 @@ public partial class NewGame : Control
                 or "combat-attacker-wins"
                 or "combat-tie"
                 or "combat-attacker-destroyed"
+                or "dice-battle-round"
+                or "dice-battle-attacker-wins"
+                or "dice-battle-attacker-destroyed"
+                or "dice-battle-mutual-destruction"
+                or "dice-battle-retreated"
+                or "dice-battle-retreat-failed"
                 or "arrival-redirected"
                 or "reinforcements-awarded"
                 or "home-star-lost"
@@ -702,6 +749,61 @@ public partial class NewGame : Control
             CaptureReplayAction(
                 $"Redirects tied arrival {_blockedJourneyIds[journeyIndex]} to " +
                 $"{_redirectDestinationSelector.GetItemText(destinationIndex)}");
+            ScheduleConfiguredAiTurn();
+            _board.DisplayState = _session.State;
+            _board.QueueRedraw();
+            RefreshInteractionState(GetActionFeedback(previousEventCount));
+        }
+        catch (GameActionException exception)
+        {
+            RefreshInteractionState(exception.Message);
+        }
+    }
+
+    private void ContinueDiceBattle()
+    {
+        var battle = _session.GetPendingDiceBattle();
+        if (battle == null)
+        {
+            return;
+        }
+
+        var previousEventCount = _session.State.Events.Count;
+        try
+        {
+            _session.ContinueDiceBattle();
+            CaptureReplayAction(
+                $"Continues dice battle at {battle.DestinationStarName}, round {battle.RoundNumber}");
+            ScheduleConfiguredAiTurn();
+            _board.DisplayState = _session.State;
+            _board.QueueRedraw();
+            RefreshInteractionState(GetActionFeedback(previousEventCount));
+        }
+        catch (GameActionException exception)
+        {
+            RefreshInteractionState(exception.Message);
+        }
+    }
+
+    private void RetreatFromDiceBattle()
+    {
+        var battle = _session.GetPendingDiceBattle();
+        var destinationIndex = (int)_retreatDestinationSelector.Selected;
+        if (battle == null
+            || destinationIndex < 0
+            || destinationIndex >= _retreatDestinationIds.Count)
+        {
+            return;
+        }
+
+        var destinationId = _retreatDestinationIds[destinationIndex];
+        var destinationName = _retreatDestinationSelector.GetItemText(destinationIndex);
+        var previousEventCount = _session.State.Events.Count;
+        try
+        {
+            _session.RetreatFromDiceBattle(destinationId);
+            CaptureReplayAction(
+                $"Retreats from dice battle at {battle.DestinationStarName} to {destinationName}");
             ScheduleConfiguredAiTurn();
             _board.DisplayState = _session.State;
             _board.QueueRedraw();
@@ -780,16 +882,23 @@ public partial class NewGame : Control
             && _session.State.PhaseId == "movement"
             && !IsCurrentSeatAi();
         var hasBlockedArrival = canMove && _session.GetCombatBlockedArrivals().Count > 0;
+        var pendingDiceBattle = canMove ? _session.GetPendingDiceBattle() : null;
+        var hasDiceBattle = pendingDiceBattle != null;
         var hasUndeclaredWarpDecision = canMove
             && _session.GetUndeclaredWarpJourneyDecisions().Count > 0;
-        _endMoveButton.Disabled = !canMove || hasBlockedArrival || hasUndeclaredWarpDecision;
-        _shipCount.Editable = canMove && _selectedDeparture != null;
+        _endMoveButton.Disabled = !canMove
+            || hasBlockedArrival
+            || hasDiceBattle
+            || hasUndeclaredWarpDecision;
+        _shipCount.Editable = canMove && !hasDiceBattle && _selectedDeparture != null;
         _makeJourneyButton.Disabled = !canMove
+            || hasDiceBattle
             || _selectedDeparture == null
             || (!_session.State.AllowUndeclaredWarpDestinations && _selectedDestination == null)
             || _shipCount.Value < 1;
         RefreshSpecialActionControls(
             hasBlockedArrival,
+            pendingDiceBattle,
             hasUndeclaredWarpDecision,
             isSurrenderPlacement);
 
@@ -797,7 +906,7 @@ public partial class NewGame : Control
         {
             _board.AvailableGameOriginStarIds.Clear();
             _board.AvailableGameDestinationStarIds.Clear();
-            if (canMove)
+            if (canMove && !hasDiceBattle)
             {
                 foreach (var departure in _session.GetAvailableDepartures())
                 {
@@ -831,6 +940,8 @@ public partial class NewGame : Control
                     ? "The arrival is tied. Redirect it to another star in the same sector."
                     : hasUndeclaredWarpDecision
                         ? "Choose where to emerge or continue each journey; a warp at level 7 must arrive."
+                    : hasDiceBattle
+                        ? "Review the battle round and choose whether to continue or retreat."
                     : isSurrenderPlacement
                         ? "Place each surrendered fleet at a star."
                         : !canMove
@@ -886,16 +997,42 @@ public partial class NewGame : Control
 
     private void RefreshSpecialActionControls(
         bool hasBlockedArrival,
+        DiceBattleOption pendingDiceBattle,
         bool hasUndeclaredWarpDecision,
         bool isSurrenderPlacement)
     {
         var showCombat = hasBlockedArrival;
+        var showDiceBattle = pendingDiceBattle != null;
         var showUndeclaredWarp = hasUndeclaredWarpDecision && !IsCurrentSeatAi();
         var showSurrender = isSurrenderPlacement && !IsCurrentSeatAi();
-        _specialActionBar.Visible = showCombat || showUndeclaredWarp || showSurrender;
+        _specialActionBar.Visible = showCombat || showDiceBattle || showUndeclaredWarp || showSurrender;
         _combatActionRow.Visible = showCombat;
+        _diceBattleActionRow.Visible = showDiceBattle;
         _warpActionRow.Visible = showUndeclaredWarp;
         _surrenderActionRow.Visible = showSurrender;
+
+        _retreatDestinationIds.Clear();
+        _retreatDestinationSelector.Clear();
+        if (showDiceBattle)
+        {
+            _diceBattleSummaryLabel.Text = string.Join(
+                System.Environment.NewLine,
+                pendingDiceBattle.RoundSummaries);
+            foreach (var destination in pendingDiceBattle.RetreatDestinations)
+            {
+                _retreatDestinationIds.Add(destination.StarId);
+                _retreatDestinationSelector.AddItem(destination.StarName);
+            }
+
+            if (_retreatDestinationIds.Count > 0)
+            {
+                _retreatDestinationSelector.Selected = 0;
+            }
+
+            _retreatDestinationSelector.Disabled = _retreatDestinationIds.Count == 0;
+            _retreatBattleButton.Disabled = _retreatDestinationIds.Count == 0;
+            _continueBattleButton.Text = "Continue Battle";
+        }
 
         if (showUndeclaredWarp)
         {

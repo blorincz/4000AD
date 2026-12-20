@@ -14,6 +14,16 @@ public sealed record DestinationOption(string StarId, string StarName, int Trave
 
 public sealed record BlockedArrivalOption(string JourneyId, string DestinationStarName);
 
+public sealed record DiceBattleOption(
+    string BattleId,
+    string DestinationStarName,
+    string AttackingForceName,
+    int RoundNumber,
+    int AttackingShipCount,
+    int DefendingShipCount,
+    IReadOnlyList<string> RoundSummaries,
+    IReadOnlyList<DestinationOption> RetreatDestinations);
+
 public sealed record SurrenderPlacementOption(string JourneyId, string DestinationStarName, int ShipCount);
 
 public sealed record UndeclaredWarpJourneyOption(
@@ -29,12 +39,14 @@ public sealed class GameSession
     public const int MaximumHyperspaceLevel = 7;
     private readonly ScenarioData _scenario;
     private readonly GameState _state;
+    private readonly Random _random;
     private bool _started;
 
-    public GameSession(ScenarioData scenario, GameState state)
+    public GameSession(ScenarioData scenario, GameState state, Random? random = null)
     {
         _scenario = scenario;
         _state = state;
+        _random = random ?? Random.Shared;
     }
 
     public GameState State => _state;
@@ -83,7 +95,9 @@ public sealed class GameSession
 
     public IReadOnlyList<DepartureOption> GetAvailableDepartures()
     {
-        if (!IsRunning || string.IsNullOrWhiteSpace(_state.CurrentForceId))
+        if (!IsRunning
+            || _state.PendingBattles.Count > 0
+            || string.IsNullOrWhiteSpace(_state.CurrentForceId))
         {
             return [];
         }
@@ -103,7 +117,9 @@ public sealed class GameSession
 
     public IReadOnlyList<BlockedArrivalOption> GetCombatBlockedArrivals()
     {
-        if (!IsRunning || string.IsNullOrWhiteSpace(_state.CurrentForceId))
+        if (!IsRunning
+            || _state.PendingBattles.Count > 0
+            || string.IsNullOrWhiteSpace(_state.CurrentForceId))
         {
             return [];
         }
@@ -118,11 +134,76 @@ public sealed class GameSession
             .ToList();
     }
 
+    public DiceBattleOption? GetPendingDiceBattle()
+    {
+        var battle = _state.PendingBattles.FirstOrDefault();
+        if (!_state.UseDiceBattleResolution
+            || !IsRunning
+            || battle == null
+            || !battle.IsAwaitingAttackerDecision)
+        {
+            return null;
+        }
+
+        var destination = FindStar(battle.DestinationStarId);
+        var attackingForce = FindForce(battle.AttackingForceId);
+        var (attackingShipCount, defendingShipCount) = GetDiceBattleShipCounts(battle);
+        return new DiceBattleOption(
+            battle.Id,
+            destination.Name,
+            attackingForce.Name,
+            battle.RoundNumber,
+            attackingShipCount,
+            defendingShipCount,
+            battle.RoundSummaries.ToList(),
+            GetDiceBattleRetreatDestinations(battle));
+    }
+
+    public void ContinueDiceBattle()
+    {
+        EnsureRunning();
+        var battle = FindActiveDiceBattleForDecision();
+        battle.IsAwaitingAttackerDecision = false;
+        RecordEvent(
+            "dice-battle-continued",
+            $"{FindForce(battle.AttackingForceId).Name} continues the battle at " +
+            $"{FindStar(battle.DestinationStarId).Name}.",
+            battle.AttackingForceId);
+        ResolveDiceBattleRound(battle, isRetreatRound: false);
+        ProcessPendingDiceBattles();
+        AdvanceCurrentForceIfActionsComplete();
+    }
+
+    public void RetreatFromDiceBattle(string destinationStarId)
+    {
+        EnsureRunning();
+        var battle = FindActiveDiceBattleForDecision();
+        var destination = GetDiceBattleRetreatDestinations(battle)
+            .FirstOrDefault(option => option.StarId == destinationStarId);
+        if (destination == null)
+        {
+            throw new GameActionException(
+                $"Star '{destinationStarId}' is not a legal retreat destination.");
+        }
+
+        battle.RetreatDestinationStarId = destination.StarId;
+        battle.IsAwaitingAttackerDecision = false;
+        RecordEvent(
+            "dice-battle-retreating",
+            $"{FindForce(battle.AttackingForceId).Name} attempts to retreat from " +
+            $"{FindStar(battle.DestinationStarId).Name} to {destination.StarName}.",
+            battle.AttackingForceId);
+        ResolveDiceBattleRound(battle, isRetreatRound: true);
+        ProcessPendingDiceBattles();
+        AdvanceCurrentForceIfActionsComplete();
+    }
+
     public IReadOnlyList<UndeclaredWarpJourneyOption> GetUndeclaredWarpJourneyDecisions()
     {
         if (!_state.AllowUndeclaredWarpDestinations
             || !IsRunning
             || _state.PhaseId != "movement"
+            || _state.PendingBattles.Count > 0
             || string.IsNullOrWhiteSpace(_state.CurrentForceId))
         {
             return [];
@@ -298,6 +379,12 @@ public sealed class GameSession
                 or "combat-attacker-wins"
                 or "combat-tie"
                 or "combat-attacker-destroyed"
+                or "dice-battle-round"
+                or "dice-battle-attacker-wins"
+                or "dice-battle-attacker-destroyed"
+                or "dice-battle-mutual-destruction"
+                or "dice-battle-retreated"
+                or "dice-battle-retreat-failed"
                 or "warp-continued"
                 or "warp-arrival-chosen"
                 or "journey-lost");
@@ -543,6 +630,11 @@ public sealed class GameSession
     public void FinishCurrentForceTurn()
     {
         EnsureRunning();
+        if (_state.PendingBattles.Count > 0)
+        {
+            throw new GameActionException("Resolve the pending dice battle before ending this move.");
+        }
+
         if (GetUndeclaredWarpJourneyDecisions().Count > 0)
         {
             throw new GameActionException("Choose an arrival or continue every warp journey before ending the move.");
@@ -575,6 +667,7 @@ public sealed class GameSession
                 BeginForceTurn(force);
                 if (GetAvailableDepartures().Count > 0
                     || GetCombatBlockedArrivals().Count > 0
+                    || _state.PendingBattles.Count > 0
                     || GetUndeclaredWarpJourneyDecisions().Count > 0)
                 {
                     return;
@@ -726,6 +819,7 @@ public sealed class GameSession
         var journeys = _state.WarpJourneys
             .Where(journey =>
                 alliedForceIds.Contains(journey.OwnerForceId)
+                && string.IsNullOrEmpty(journey.ActiveBattleId)
                 && journey.LastAdvancedTurnNumber < _state.TurnNumber)
             .OrderByDescending(journey => journey.HyperspaceLevel)
             .ThenBy(journey => journey.WarpNumber)
@@ -808,6 +902,30 @@ public sealed class GameSession
                 && !AreAllied(FindForce(stack.ForceId), attackingForce))
             .ToList();
         var defendingShipCount = defendingStacks.Sum(stack => stack.ShipCount);
+
+        if (defendingShipCount > 0 && _state.UseDiceBattleResolution)
+        {
+            var battle = new GameBattleState
+            {
+                Id = $"battle-{_state.NextBattleNumber++}",
+                AttackingForceId = attackingForce.Id,
+                DestinationStarId = destination.Id,
+                AttackingJourneyIds = arrivals.Select(journey => journey.Id).ToList()
+            };
+            foreach (var journey in arrivals)
+            {
+                journey.ActiveBattleId = battle.Id;
+            }
+
+            _state.PendingBattles.Add(battle);
+            RecordEvent(
+                "dice-battle-started",
+                $"{attackingShipCount} ships begin a dice battle against {defendingShipCount} ships at " +
+                $"{destination.Name}.",
+                attackingForce.Id);
+            ProcessPendingDiceBattles();
+            return;
+        }
 
         if (defendingShipCount > 0 && attackingShipCount == defendingShipCount)
         {
@@ -900,6 +1018,320 @@ public sealed class GameSession
             $"{destination.Name}.",
             attackingForce.Id);
         UpdateVictoryConditions();
+    }
+
+    private void ProcessPendingDiceBattles()
+    {
+        while (IsRunning && _state.PendingBattles.Count > 0)
+        {
+            var battle = _state.PendingBattles[0];
+            if (battle.IsAwaitingAttackerDecision)
+            {
+                return;
+            }
+
+            if (battle.HasStarted)
+            {
+                return;
+            }
+
+            battle.HasStarted = true;
+            ResolveDiceBattleRound(battle, isRetreatRound: false);
+        }
+    }
+
+    private void ResolveDiceBattleRound(GameBattleState battle, bool isRetreatRound)
+    {
+        var destination = FindStar(battle.DestinationStarId);
+        var attackingJourneys = GetBattleJourneys(battle);
+        var attackingStacks = attackingJourneys
+            .SelectMany(journey => journey.ShipStacks)
+            .Where(stack => stack.ShipCount > 0)
+            .ToList();
+        var defendingStacks = GetBattleDefendingStacks(battle);
+        var attackingShipCount = attackingStacks.Sum(stack => stack.ShipCount);
+        var defendingShipCount = defendingStacks.Sum(stack => stack.ShipCount);
+        var pairedBattles = Math.Min(attackingShipCount, defendingShipCount);
+        var attackerLosses = 0;
+        var defenderLosses = 0;
+        var rollCounts = new Dictionary<(int Attacker, int Defender, string Result), int>();
+
+        for (var index = 0; index < pairedBattles; index++)
+        {
+            var attackerRoll = _random.Next(1, 7);
+            var defenderRoll = _random.Next(1, 7);
+            var result = attackerRoll.CompareTo(defenderRoll);
+            var resultLabel = result switch
+            {
+                > 0 => isRetreatRound ? "escape" : "attacker wins",
+                < 0 => "attacker lost",
+                _ => isRetreatRound ? "attacker lost on tie" : "both lost"
+            };
+            var rollKey = (attackerRoll, defenderRoll, resultLabel);
+            rollCounts[rollKey] = rollCounts.GetValueOrDefault(rollKey) + 1;
+
+            if (result <= 0)
+            {
+                attackerLosses++;
+            }
+
+            if (!isRetreatRound && result >= 0)
+            {
+                defenderLosses++;
+            }
+        }
+
+        RemoveShipCasualties(attackingStacks, attackerLosses);
+        RemoveShipCasualties(defendingStacks, defenderLosses);
+        foreach (var journey in attackingJourneys)
+        {
+            journey.ShipStacks.RemoveAll(stack => stack.ShipCount <= 0);
+        }
+
+        destination.ShipStacks.RemoveAll(stack => stack.ShipCount <= 0);
+        _state.WarpJourneys.RemoveAll(journey =>
+            battle.AttackingJourneyIds.Contains(journey.Id, StringComparer.Ordinal)
+            && journey.ShipStacks.Count == 0);
+
+        battle.RoundNumber++;
+        var rollSummary = rollCounts.Count == 0
+            ? "no paired ships"
+            : string.Join(
+                ", ",
+                rollCounts
+                    .OrderBy(roll => roll.Key.Attacker)
+                    .ThenBy(roll => roll.Key.Defender)
+                    .ThenBy(roll => roll.Key.Result, StringComparer.Ordinal)
+                    .Select(roll =>
+                        $"{roll.Key.Attacker} vs {roll.Key.Defender} {roll.Key.Result} x{roll.Value}"));
+        var remainingAttackers = GetBattleJourneys(battle)
+            .SelectMany(journey => journey.ShipStacks)
+            .Sum(stack => stack.ShipCount);
+        var remainingDefenders = GetBattleDefendingStacks(battle).Sum(stack => stack.ShipCount);
+        var roundType = isRetreatRound ? "retreat round" : "battle round";
+        var summary =
+            $"{FindForce(battle.AttackingForceId).Name} {roundType} {battle.RoundNumber} at {destination.Name}: " +
+            $"rolls (attacker vs defender): {rollSummary}; losses {attackerLosses}/{defenderLosses}; " +
+            $"remaining {remainingAttackers}/{remainingDefenders}.";
+        battle.RoundSummaries.Add(summary);
+        RecordEvent("dice-battle-round", summary, battle.AttackingForceId);
+
+        if (isRetreatRound)
+        {
+            CompleteDiceBattle(battle, isRetreat: true);
+            return;
+        }
+
+        if (remainingAttackers == 0 || remainingDefenders == 0)
+        {
+            CompleteDiceBattle(battle, isRetreat: false);
+            return;
+        }
+
+        battle.IsAwaitingAttackerDecision = true;
+    }
+
+    private void CompleteDiceBattle(GameBattleState battle, bool isRetreat)
+    {
+        var attackingJourneys = GetBattleJourneys(battle);
+        var attackingShips = attackingJourneys
+            .SelectMany(journey => journey.ShipStacks)
+            .Sum(stack => stack.ShipCount);
+        var defendingShips = GetBattleDefendingStacks(battle).Sum(stack => stack.ShipCount);
+        var battleStar = FindStar(battle.DestinationStarId);
+
+        if (isRetreat)
+        {
+            if (attackingShips > 0)
+            {
+                var retreatStar = FindStar(battle.RetreatDestinationStarId);
+                DeployBattleJourneys(attackingJourneys, retreatStar);
+                retreatStar.ControllerForceId = retreatStar.ShipStacks
+                    .First(stack => stack.ShipCount > 0).ForceId;
+                RecordEvent(
+                    "dice-battle-retreated",
+                    $"{attackingShips} attacking ships retreat to {retreatStar.Name}.",
+                    battle.AttackingForceId);
+            }
+            else
+            {
+                RemoveBattleJourneys(attackingJourneys);
+                RecordEvent(
+                    "dice-battle-retreat-failed",
+                    $"The retreating force is destroyed at {battleStar.Name}.",
+                    battle.AttackingForceId);
+            }
+        }
+        else if (attackingShips > 0 && defendingShips == 0)
+        {
+            DeployBattleJourneys(attackingJourneys, battleStar);
+            foreach (var forceId in attackingJourneys
+                .SelectMany(journey => journey.ShipStacks)
+                .Select(stack => stack.ForceId)
+                .Distinct(StringComparer.Ordinal))
+            {
+                var force = FindForce(forceId);
+                if (!_state.AllowUndeclaredWarpDestinations)
+                {
+                    force.HasDepartedThisTurn = true;
+                }
+
+                force.HasWonBattleThisTurn = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(battleStar.ControllerForceId)
+                || !AreAllied(FindForce(battleStar.ControllerForceId), FindForce(battle.AttackingForceId)))
+            {
+                battleStar.ControllerForceId = battleStar.ShipStacks
+                    .First(stack => stack.ShipCount > 0).ForceId;
+            }
+
+            RecordEvent(
+                "dice-battle-attacker-wins",
+                $"{attackingShips} attacking ships survive and capture {battleStar.Name}.",
+                battle.AttackingForceId);
+            RecordEvent(
+                "arrived",
+                $"{attackingShips} ships arrive at {battleStar.Name}.",
+                battle.AttackingForceId);
+        }
+        else if (attackingShips == 0 && defendingShips > 0)
+        {
+            RemoveBattleJourneys(attackingJourneys);
+            RecordEvent(
+                "dice-battle-attacker-destroyed",
+                $"The attacking force is destroyed at {battleStar.Name}; {defendingShips} defenders remain.",
+                battle.AttackingForceId);
+        }
+        else
+        {
+            RemoveBattleJourneys(attackingJourneys);
+            battleStar.ControllerForceId = FindActiveOccupant(battleStar)?.ForceId
+                ?? battleStar.HomeForceId;
+            RecordEvent(
+                "dice-battle-mutual-destruction",
+                $"Both forces are eliminated at {battleStar.Name}; no ships remain.",
+                battle.AttackingForceId);
+        }
+
+        _state.PendingBattles.Remove(battle);
+        UpdateVictoryConditions();
+    }
+
+    private void DeployBattleJourneys(
+        IReadOnlyList<WarpJourneyState> journeys,
+        GameStarState destination)
+    {
+        foreach (var journey in journeys)
+        {
+            foreach (var stack in journey.ShipStacks)
+            {
+                AddShips(destination, stack.ForceId, stack.ShipCount);
+            }
+        }
+
+        RemoveBattleJourneys(journeys);
+    }
+
+    private void RemoveBattleJourneys(IReadOnlyList<WarpJourneyState> journeys)
+    {
+        foreach (var journey in journeys)
+        {
+            journey.ActiveBattleId = string.Empty;
+            _state.WarpJourneys.Remove(journey);
+        }
+    }
+
+    private List<WarpJourneyState> GetBattleJourneys(GameBattleState battle)
+    {
+        return _state.WarpJourneys
+            .Where(journey =>
+                battle.AttackingJourneyIds.Contains(journey.Id, StringComparer.Ordinal)
+                && journey.ActiveBattleId == battle.Id)
+            .ToList();
+    }
+
+    private List<ShipStackState> GetBattleDefendingStacks(GameBattleState battle)
+    {
+        var attackingForce = FindForce(battle.AttackingForceId);
+        return FindStar(battle.DestinationStarId).ShipStacks
+            .Where(stack =>
+                stack.ShipCount > 0
+                && !FindForce(stack.ForceId).IsEliminated
+                && !AreAllied(FindForce(stack.ForceId), attackingForce))
+            .ToList();
+    }
+
+    private (int AttackingShips, int DefendingShips) GetDiceBattleShipCounts(GameBattleState battle)
+    {
+        var attackingShips = GetBattleJourneys(battle)
+            .SelectMany(journey => journey.ShipStacks)
+            .Sum(stack => stack.ShipCount);
+        var defendingShips = GetBattleDefendingStacks(battle).Sum(stack => stack.ShipCount);
+        return (attackingShips, defendingShips);
+    }
+
+    private IReadOnlyList<DestinationOption> GetDiceBattleRetreatDestinations(GameBattleState battle)
+    {
+        var battleStar = _scenario.Galaxy.Stars.Find(star => star.Id == battle.DestinationStarId)
+            ?? throw new InvalidOperationException($"Scenario has no star '{battle.DestinationStarId}'.");
+        var battleStarType = _scenario.Galaxy.StarTypes.Find(type => type.Id == battleStar.StarTypeId)
+            ?? throw new InvalidOperationException(
+                $"Scenario has no star type '{battleStar.StarTypeId}' for '{battleStar.Name}'.");
+        var occupiedStarIds = _state.Stars
+            .Where(star => star.ShipStacks.Any(stack => stack.ShipCount > 0))
+            .Select(star => star.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return _scenario.Galaxy.Stars
+            .Where(star =>
+                star.Id != battleStar.Id
+                && star.SectorId == battleStar.SectorId
+                && !occupiedStarIds.Contains(star.Id))
+            .Where(star =>
+            {
+                var starType = _scenario.Galaxy.StarTypes.Find(type => type.Id == star.StarTypeId)
+                    ?? throw new InvalidOperationException(
+                        $"Scenario has no star type '{star.StarTypeId}' for '{star.Name}'.");
+                return string.Equals(
+                    starType.DisplayColor.Trim(),
+                    battleStarType.DisplayColor.Trim(),
+                    StringComparison.OrdinalIgnoreCase);
+            })
+            .OrderBy(star => star.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(star => new DestinationOption(star.Id, star.Name, 0))
+            .ToList();
+    }
+
+    private GameBattleState FindActiveDiceBattleForDecision()
+    {
+        if (!_state.UseDiceBattleResolution || _state.PendingBattles.Count == 0)
+        {
+            throw new GameActionException("There is no active dice battle to resolve.");
+        }
+
+        var battle = _state.PendingBattles[0];
+        if (!battle.IsAwaitingAttackerDecision)
+        {
+            throw new GameActionException("The dice battle is not awaiting an attacker decision.");
+        }
+
+        return battle;
+    }
+
+    private static void RemoveShipCasualties(IReadOnlyList<ShipStackState> stacks, int losses)
+    {
+        var remainingLosses = losses;
+        foreach (var stack in stacks)
+        {
+            var stackLosses = Math.Min(stack.ShipCount, remainingLosses);
+            stack.ShipCount -= stackLosses;
+            remainingLosses -= stackLosses;
+            if (remainingLosses == 0)
+            {
+                return;
+            }
+        }
     }
 
     private IReadOnlyList<DepartureOption> GetDeparturesForForce(string forceId, bool respectTurnLimit)
@@ -1361,6 +1793,7 @@ public sealed class GameSession
     {
         if (!IsRunning
             || _state.PhaseId != "movement"
+            || _state.PendingBattles.Count > 0
             || string.IsNullOrWhiteSpace(_state.CurrentForceId))
         {
             return;

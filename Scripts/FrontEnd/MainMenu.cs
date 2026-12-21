@@ -14,6 +14,7 @@ public partial class MainMenu : Control
     private OptionButton _playerCountSelector;
     private CheckBox _undeclaredWarpDestinationsToggle;
     private CheckBox _diceBattleResolutionToggle;
+    private CheckBox _rerollTiedBattleDiceToggle;
     private VBoxContainer _playerRows;
     private OptionButton _replaySelector;
     private Button _newGameButton;
@@ -88,6 +89,16 @@ public partial class MainMenu : Control
             TooltipText = "Resolve combat one ship at a time with d6 rolls and attacker decisions between rounds."
         };
         menu.AddChild(_diceBattleResolutionToggle);
+
+        _rerollTiedBattleDiceToggle = new CheckBox
+        {
+            Text = "Reroll tied battle dice",
+            Disabled = true,
+            TooltipText = "Immediately reroll tied d6 pairs until they are no longer tied. Requires Dice battle rounds."
+        };
+        menu.AddChild(_rerollTiedBattleDiceToggle);
+        _diceBattleResolutionToggle.Toggled += enabled =>
+            _rerollTiedBattleDiceToggle.Disabled = !enabled;
 
         _newGameButton = CreateMenuButton("New Game");
         _newGameButton.Pressed += StartNewGame;
@@ -300,6 +311,8 @@ public partial class MainMenu : Control
         NewGame.LaunchPlayerCount = _playerCounts[playerCountIndex];
         NewGame.LaunchUndeclaredWarpDestinations = _undeclaredWarpDestinationsToggle.ButtonPressed;
         NewGame.LaunchDiceBattleResolution = _diceBattleResolutionToggle.ButtonPressed;
+        NewGame.LaunchRerollTiedBattleDice =
+            _diceBattleResolutionToggle.ButtonPressed && _rerollTiedBattleDiceToggle.ButtonPressed;
         NewGame.LaunchSeatConfigurations = _seatRows
             .Select(row =>
             {

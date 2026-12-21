@@ -10,7 +10,8 @@ public sealed class GameSetupService
         string variantId,
         int playerCount,
         bool allowUndeclaredWarpDestinations = true,
-        bool useDiceBattleResolution = false)
+        bool useDiceBattleResolution = false,
+        bool rerollTiedBattleDice = false)
     {
         var errors = new List<string>();
         var variant = scenarioData.Variants.Variants.Find(candidate => candidate.Id == variantId);
@@ -164,6 +165,7 @@ public sealed class GameSetupService
             PlayerCount = playerCount,
             AllowUndeclaredWarpDestinations = allowUndeclaredWarpDestinations,
             UseDiceBattleResolution = useDiceBattleResolution,
+            RerollTiedBattleDice = rerollTiedBattleDice,
             TurnNumber = 0,
             PhaseId = "setup",
             Seats = Enumerable.Range(1, playerCount)

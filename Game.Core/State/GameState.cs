@@ -9,6 +9,7 @@ public sealed class GameState
     public int PlayerCount { get; init; }
     public bool AllowUndeclaredWarpDestinations { get; init; }
     public bool UseDiceBattleResolution { get; init; }
+    public bool RerollTiedBattleDice { get; init; }
     public int TurnNumber { get; set; }
     public string PhaseId { get; set; } = "setup";
     public int? CurrentSeatNumber { get; set; }

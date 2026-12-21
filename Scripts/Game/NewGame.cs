@@ -17,6 +17,7 @@ public partial class NewGame : Control
     public static int LaunchPlayerCount { get; set; } = 2;
     public static bool LaunchUndeclaredWarpDestinations { get; set; } = true;
     public static bool LaunchDiceBattleResolution { get; set; }
+    public static bool LaunchRerollTiedBattleDice { get; set; }
     public static IReadOnlyList<GameSeatLaunchConfiguration> LaunchSeatConfigurations { get; set; } =
     [
         new(false, AiStrategyIds.Random),
@@ -336,7 +337,8 @@ public partial class NewGame : Control
             LaunchVariantId,
             LaunchPlayerCount,
             LaunchUndeclaredWarpDestinations,
-            LaunchDiceBattleResolution);
+            LaunchDiceBattleResolution,
+            LaunchRerollTiedBattleDice);
         if (LaunchSeatConfigurations.Count != initialState.Seats.Count)
         {
             throw new InvalidOperationException(

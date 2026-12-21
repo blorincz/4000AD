@@ -1054,12 +1054,20 @@ public sealed class GameSession
         var pairedBattles = Math.Min(attackingShipCount, defendingShipCount);
         var attackerLosses = 0;
         var defenderLosses = 0;
-        var rollCounts = new Dictionary<(int Attacker, int Defender, string Result), int>();
+        var rollCounts = new Dictionary<(string Rolls, string Result), int>();
 
         for (var index = 0; index < pairedBattles; index++)
         {
-            var attackerRoll = _random.Next(1, 7);
-            var defenderRoll = _random.Next(1, 7);
+            var duelRolls = new List<string>();
+            int attackerRoll;
+            int defenderRoll;
+            do
+            {
+                attackerRoll = _random.Next(1, 7);
+                defenderRoll = _random.Next(1, 7);
+                duelRolls.Add($"{attackerRoll} vs {defenderRoll}");
+            } while (_state.RerollTiedBattleDice && attackerRoll == defenderRoll);
+
             var result = attackerRoll.CompareTo(defenderRoll);
             var resultLabel = result switch
             {
@@ -1067,7 +1075,7 @@ public sealed class GameSession
                 < 0 => "attacker lost",
                 _ => isRetreatRound ? "attacker lost on tie" : "both lost"
             };
-            var rollKey = (attackerRoll, defenderRoll, resultLabel);
+            var rollKey = (string.Join(" -> ", duelRolls), resultLabel);
             rollCounts[rollKey] = rollCounts.GetValueOrDefault(rollKey) + 1;
 
             if (result <= 0)
@@ -1099,11 +1107,10 @@ public sealed class GameSession
             : string.Join(
                 ", ",
                 rollCounts
-                    .OrderBy(roll => roll.Key.Attacker)
-                    .ThenBy(roll => roll.Key.Defender)
+                    .OrderBy(roll => roll.Key.Rolls, StringComparer.Ordinal)
                     .ThenBy(roll => roll.Key.Result, StringComparer.Ordinal)
                     .Select(roll =>
-                        $"{roll.Key.Attacker} vs {roll.Key.Defender} {roll.Key.Result} x{roll.Value}"));
+                        $"{roll.Key.Rolls} {roll.Key.Result} x{roll.Value}"));
         var remainingAttackers = GetBattleJourneys(battle)
             .SelectMany(journey => journey.ShipStacks)
             .Sum(stack => stack.ShipCount);

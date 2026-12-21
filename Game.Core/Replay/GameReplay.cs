@@ -87,6 +87,7 @@ public sealed class GameReplayRecorder
             PlayerCount = state.PlayerCount,
             AllowUndeclaredWarpDestinations = state.AllowUndeclaredWarpDestinations,
             UseDiceBattleResolution = state.UseDiceBattleResolution,
+            RerollTiedBattleDice = state.RerollTiedBattleDice,
             TurnNumber = state.TurnNumber,
             PhaseId = state.PhaseId,
             CurrentSeatNumber = state.CurrentSeatNumber,

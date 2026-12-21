@@ -305,7 +305,7 @@ public sealed class GameSession
         }
 
         _state.WarpJourneys.Remove(journey);
-        ClaimSurrenderedShips(destination, FindActiveOccupant(destination)?.ForceId ?? string.Empty);
+        ClaimSurrenderedShips(destination, GetSurrenderRecipientForceId(destination) ?? string.Empty);
         RecordEvent(
             "eliminated-fleet-surrendered",
             $"{journey.Id}'s ships are surrendered at {destination.Name}.",
@@ -1734,6 +1734,28 @@ public sealed class GameSession
     {
         return star.ShipStacks.Find(stack =>
             stack.ShipCount > 0 && !FindForce(stack.ForceId).IsEliminated);
+    }
+
+    private string? GetSurrenderRecipientForceId(GameStarState star)
+    {
+        var occupant = FindActiveOccupant(star);
+        if (occupant != null)
+        {
+            return occupant.ForceId;
+        }
+
+        var controllerForceId = string.IsNullOrWhiteSpace(star.ControllerForceId)
+            ? star.HomeForceId
+            : star.ControllerForceId;
+        if (string.IsNullOrWhiteSpace(controllerForceId))
+        {
+            return null;
+        }
+
+        var controller = FindForce(controllerForceId);
+        return controller.IsActive && !controller.IsEliminated
+            ? controller.Id
+            : null;
     }
 
     private void ClaimSurrenderedShips(GameStarState star, string recipientForceId)

@@ -84,6 +84,26 @@ public sealed class VictoryConditionTests
             Assert.Single(state.Stars.Find(star => star.Id == "red-home")!.ShipStacks).ShipCount);
     }
 
+    [Fact]
+    public void SurrenderedFleetAtUnoccupiedControlledStarTransfersToController()
+    {
+        var (scenario, state) = CreateIndependentGame(withBlueJourney: true);
+        var redHome = state.Stars.Find(star => star.Id == "red-home")!;
+        redHome.ShipStacks.Clear();
+        var session = new GameSession(scenario, state);
+
+        session.Start();
+        session.FinishCurrentForceTurn();
+
+        Assert.Equal("surrender-placement", state.PhaseId);
+        var pendingJourney = Assert.Single(session.GetPendingSurrenderJourneys());
+        session.PlaceSurrenderedJourney(pendingJourney.JourneyId, redHome.Id);
+
+        var surrenderedShips = Assert.Single(redHome.ShipStacks);
+        Assert.Equal("red", surrenderedShips.ForceId);
+        Assert.Equal(3, surrenderedShips.ShipCount);
+    }
+
     private static (ScenarioData Scenario, GameState State) CreateIndependentGame(bool withBlueJourney = false)
     {
         var scenario = CreateScenario(

@@ -1052,6 +1052,9 @@ public sealed class GameSession
         var attackingShipCount = attackingStacks.Sum(stack => stack.ShipCount);
         var defendingShipCount = defendingStacks.Sum(stack => stack.ShipCount);
         var pairedBattles = Math.Min(attackingShipCount, defendingShipCount);
+        var attackerModifier = _state.UseBattleDiceModifiers
+            ? GetBattleDiceModifier(attackingShipCount, defendingShipCount)
+            : 0;
         var attackerLosses = 0;
         var defenderLosses = 0;
         var rollCounts = new Dictionary<(string Rolls, string Result), int>();
@@ -1063,9 +1066,12 @@ public sealed class GameSession
             int defenderRoll;
             do
             {
-                attackerRoll = _random.Next(1, 7);
+                var rawAttackerRoll = _random.Next(1, 7);
+                attackerRoll = rawAttackerRoll + attackerModifier;
                 defenderRoll = _random.Next(1, 7);
-                duelRolls.Add($"{attackerRoll} vs {defenderRoll}");
+                duelRolls.Add(attackerModifier == 0
+                    ? $"{rawAttackerRoll} vs {defenderRoll}"
+                    : $"{rawAttackerRoll}+{attackerModifier}={attackerRoll} vs {defenderRoll}");
             } while (_state.RerollTiedBattleDice && attackerRoll == defenderRoll);
 
             var result = attackerRoll.CompareTo(defenderRoll);
@@ -1117,7 +1123,9 @@ public sealed class GameSession
         var remainingDefenders = GetBattleDefendingStacks(battle).Sum(stack => stack.ShipCount);
         var roundType = isRetreatRound ? "retreat round" : "battle round";
         var summary =
-            $"{FindForce(battle.AttackingForceId).Name} {roundType} {battle.RoundNumber} at {destination.Name}: " +
+            $"{FindForce(battle.AttackingForceId).Name} {roundType} {battle.RoundNumber} at {destination.Name}" +
+            (attackerModifier == 0 ? string.Empty : $" (attacker +{attackerModifier})") +
+            ": " +
             $"rolls (attacker vs defender): {rollSummary}; losses {attackerLosses}/{defenderLosses}; " +
             $"remaining {remainingAttackers}/{remainingDefenders}.";
         battle.RoundSummaries.Add(summary);
@@ -1339,6 +1347,24 @@ public sealed class GameSession
                 return;
             }
         }
+    }
+
+    private static int GetBattleDiceModifier(int attackingShips, int defendingShips)
+    {
+        if (defendingShips <= 0)
+        {
+            return 0;
+        }
+
+        for (var ratio = 6; ratio >= 2; ratio--)
+        {
+            if ((long)attackingShips >= (long)defendingShips * ratio)
+            {
+                return ratio - 1;
+            }
+        }
+
+        return 0;
     }
 
     private IReadOnlyList<DepartureOption> GetDeparturesForForce(string forceId, bool respectTurnLimit)

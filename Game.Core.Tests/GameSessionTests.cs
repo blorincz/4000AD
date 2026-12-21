@@ -380,6 +380,70 @@ public sealed class GameSessionTests
                     StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(2, 1, 5)]
+    [InlineData(3, 2, 4)]
+    [InlineData(4, 3, 3)]
+    [InlineData(5, 4, 2)]
+    [InlineData(6, 5, 1)]
+    public void DiceBattleForceRatioModifierUsesHighestThreshold(
+        int attackerShips,
+        int modifier,
+        int attackerRoll)
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 1,
+            useDiceBattleResolution: true,
+            useBattleDiceModifiers: true,
+            battleRandom: new SequenceRandom(attackerRoll, 5));
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+
+        session.Depart(departure, destination.StarId, attackerShips);
+
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "dice-battle-round"
+                && gameEvent.Message.Contains($"attacker +{modifier}", StringComparison.Ordinal)
+                && gameEvent.Message.Contains(
+                    $"{attackerRoll}+{modifier}=6 vs 5 attacker wins",
+                    StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DiceBattleForceRatioModifierRecalculatesAfterCasualtiesEachRound()
+    {
+        var session = CreateSession(
+            sameSectorDestination: true,
+            neutralBlueShips: 3,
+            useDiceBattleResolution: true,
+            useBattleDiceModifiers: true,
+            battleRandom: new SequenceRandom(6, 1, 6, 1, 1, 6, 3, 5));
+        var departure = Assert.Single(session.GetAvailableDepartures());
+        var destination = Assert.Single(
+            session.GetValidDestinations(departure.OriginStarId),
+            candidate => candidate.StarId == "neutral");
+        session.Depart(departure, destination.StarId, 4);
+
+        var firstRound = Assert.IsType<DiceBattleOption>(session.GetPendingDiceBattle());
+        Assert.DoesNotContain("attacker +", firstRound.RoundSummaries[0]);
+
+        session.ContinueDiceBattle();
+
+        Assert.Contains(
+            session.State.Events,
+            gameEvent => gameEvent.Type == "dice-battle-round"
+                && gameEvent.Message.Contains("battle round 2", StringComparison.Ordinal)
+                && gameEvent.Message.Contains("attacker +2", StringComparison.Ordinal)
+                && gameEvent.Message.Contains("3+2=5 vs 5 both lost", StringComparison.Ordinal));
+        Assert.Equal(
+            2,
+            Assert.Single(session.State.Stars.Find(star => star.Id == "neutral")!.ShipStacks).ShipCount);
+    }
+
     [Fact]
     public void DiceBattleRetreatUsesTheEscapeRoundAndLeavesDefendersIntact()
     {
@@ -387,8 +451,9 @@ public sealed class GameSessionTests
             sameSectorDestination: true,
             neutralBlueShips: 2,
             useDiceBattleResolution: true,
+            useBattleDiceModifiers: true,
             rerollTiedBattleDice: true,
-            battleRandom: new SequenceRandom(1, 2, 6, 1, 4, 4, 1, 6));
+            battleRandom: new SequenceRandom(1, 2, 6, 1, 2, 3, 1, 6));
         var departure = Assert.Single(session.GetAvailableDepartures());
         var destination = Assert.Single(
             session.GetValidDestinations(departure.OriginStarId),
@@ -411,7 +476,10 @@ public sealed class GameSessionTests
             session.State.Events,
             gameEvent => gameEvent.Type == "dice-battle-round"
                 && gameEvent.Message.Contains("retreat round 2", StringComparison.Ordinal)
-                && gameEvent.Message.Contains("4 vs 4 -> 1 vs 6 attacker lost", StringComparison.Ordinal));
+                && gameEvent.Message.Contains("attacker +1", StringComparison.Ordinal)
+                && gameEvent.Message.Contains(
+                    "2+1=3 vs 3 -> 1+1=2 vs 6 attacker lost",
+                    StringComparison.Ordinal));
     }
 
     [Theory]
@@ -801,6 +869,7 @@ public sealed class GameSessionTests
         bool allowUndeclaredWarpDestinations = false,
         bool useDiceBattleResolution = false,
         bool rerollTiedBattleDice = false,
+        bool useBattleDiceModifiers = false,
         bool neutralAlternateDifferentColor = false,
         Random? battleRandom = null)
     {
@@ -943,7 +1012,8 @@ public sealed class GameSessionTests
             2,
             allowUndeclaredWarpDestinations,
             useDiceBattleResolution,
-            rerollTiedBattleDice);
+            rerollTiedBattleDice,
+            useBattleDiceModifiers);
         if (blueAlliedWithRed)
         {
             state.Forces.Add(new GameForceState

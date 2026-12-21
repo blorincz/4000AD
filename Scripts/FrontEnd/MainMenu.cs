@@ -15,6 +15,7 @@ public partial class MainMenu : Control
     private CheckBox _undeclaredWarpDestinationsToggle;
     private CheckBox _diceBattleResolutionToggle;
     private CheckBox _rerollTiedBattleDiceToggle;
+    private CheckBox _battleDiceModifiersToggle;
     private VBoxContainer _playerRows;
     private OptionButton _replaySelector;
     private Button _newGameButton;
@@ -90,6 +91,14 @@ public partial class MainMenu : Control
         };
         menu.AddChild(_diceBattleResolutionToggle);
 
+        _battleDiceModifiersToggle = new CheckBox
+        {
+            Text = "Battle dice force-ratio modifiers",
+            Disabled = true,
+            TooltipText = "At 2x ship count, attackers get +1; at 3x, +2; up to +5 at 6x or greater."
+        };
+        menu.AddChild(_battleDiceModifiersToggle);
+
         _rerollTiedBattleDiceToggle = new CheckBox
         {
             Text = "Reroll tied battle dice",
@@ -98,7 +107,10 @@ public partial class MainMenu : Control
         };
         menu.AddChild(_rerollTiedBattleDiceToggle);
         _diceBattleResolutionToggle.Toggled += enabled =>
+        {
             _rerollTiedBattleDiceToggle.Disabled = !enabled;
+            _battleDiceModifiersToggle.Disabled = !enabled;
+        };
 
         _newGameButton = CreateMenuButton("New Game");
         _newGameButton.Pressed += StartNewGame;
@@ -313,6 +325,8 @@ public partial class MainMenu : Control
         NewGame.LaunchDiceBattleResolution = _diceBattleResolutionToggle.ButtonPressed;
         NewGame.LaunchRerollTiedBattleDice =
             _diceBattleResolutionToggle.ButtonPressed && _rerollTiedBattleDiceToggle.ButtonPressed;
+        NewGame.LaunchBattleDiceModifiers =
+            _diceBattleResolutionToggle.ButtonPressed && _battleDiceModifiersToggle.ButtonPressed;
         NewGame.LaunchSeatConfigurations = _seatRows
             .Select(row =>
             {
